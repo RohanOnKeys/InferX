@@ -1,0 +1,75 @@
+# 02: stateful 1D stencil
+
+Codes used in this document (full list: [plan, codes](../../docs/plan.md#codes)):
+
+| Code | Meaning |
+| --- | --- |
+| F0 | no failure; the control run |
+| F1 | kill idle host: SIGKILL a host between segments, while no call to it is in flight |
+| F2 | kill host mid-call: SIGKILL a host during a segment |
+| F3 | zombie host: SIGSTOP a host until HPX fences it, then SIGCONT it |
+| F4 | slow, not dead: SIGSTOP a host for less than the detection time, then SIGCONT |
+| F6 | kill during snapshot: SIGKILL a host while it takes a snapshot |
+| F7 | kill neighbours: SIGKILL the hosts of two adjacent partitions at once |
+| G1 | the final field equals the failure-free reference, value for value |
+| G2 | at most one owner epoch per partition is accepted at any step |
+| G3 | no state or boundary exchange from a fenced owner epoch is accepted |
+| G4a | the run finishes within a bound |
+| G5 | every fence comes from HPX state or an HPX dispatch error, never from the harness |
+| H5 | owner epochs and snapshots give the failure-free result under the failure scenarios |
+
+**Status:** harness written, not yet run. Design: [plan section 8](../../docs/plan.md#8-stage-2-stateful-1d-stencil).
+HPX: master `161df7fc6`.
+
+## Question
+
+Can a stencil whose partitions live on their hosts survive host loss, a zombie host and two lost
+neighbours, and still give exactly the failure-free result, with one owner per partition at every
+step?
+
+## Design
+
+| Part | What it does |
+| --- | --- |
+| Hosts | 4 localities, one partition (slot) each in a `stepper` component; the slots form a ring and push one boundary value per step to each neighbour |
+| Spares | 2 localities started before any failure, each with an idle `stepper` |
+| Coordinator | joins every host and spare through supervision; keeps the ownership table and the snapshots; runs the stencil in segments of k steps |
+| Snapshot | at the end of each segment every host returns its partition as a `save_checkpoint` value; the coordinator commits the segment only when it holds all of them |
+| Owner epoch | a generation number, increased on every recovery; every boundary message and every result carries it, and stale ones are dropped and counted |
+| Detection | `check_admission` on the host's locality, or a dispatch error |
+| Recovery | every slot rolls back to the last committed snapshot, each dead slot moves to a spare, the generation increases, and the segment runs again |
+| Reference | the coordinator runs the same stencil serially; G1 compares the final field exactly |
+
+Spares start before any failure and no locality is force-disconnected during a run: stage 1 found
+that existing localities cannot reach a locality that joins after a `force_disconnect`
+([hpx#8251](https://github.com/TheHPXProject/hpx/issues/8251)). Every kill in stage 2 recovers onto
+a spare, so kill and replace (F5) is part of F1, F2, F6 and F7 rather than a separate scenario.
+
+Defaults: 100000 points per slot, 400 steps, k = 40, a 5 ms pause per step so faults land inside a
+segment, faults in segment 3 on host 0 (and host 1 in F7), poll timeout 500 ms.
+
+## Contents
+
+| Path | Purpose |
+| --- | --- |
+| `stateful_stencil.cpp` | the harness: root, host, spare and coordinator roles, the `stepper` component, recovery and gates |
+| `run_stage2.sh` | runs one scenario a given number of trials on one host and prints the `R:` lines |
+| `stage2.sbatch` | builds the harness against `HPX_INSTALL` and runs the scenarios on one Rostam node |
+| `CMakeLists.txt` | standalone build; needs only an HPX install with supervision |
+| `_runs/` | raw output per job, ignored by git |
+
+`heat()` and the left and right boundary exchange follow HPX `examples/1d_stencil/1d_stencil_8.cpp`.
+
+## Running
+
+From the repository root on Rostam:
+
+```bash
+. bench/setup/rostam_env.sh
+sbatch experiments/02_stateful_stencil/stage2.sbatch                          # smoke: 2 trials each
+TRIALS=30 sbatch --time=04:00:00 experiments/02_stateful_stencil/stage2.sbatch   # full run
+```
+
+`SCENARIOS="F2 F3"` narrows a run. The coordinator prints one `R:` line per event (detection,
+rollback, replacement, recovery) and one per gate at the end; each trial ends with a `RESULT` line.
+`bash experiments/01_stateful_component/summarize.sh stage2_<job>.out` groups them.
