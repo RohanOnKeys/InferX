@@ -61,6 +61,7 @@
 #include <algorithm>
 #include <atomic>
 #include <chrono>
+#include <cctype>
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
@@ -416,7 +417,6 @@ namespace {
     using clk = std::chrono::steady_clock;
     namespace sv = hpx::supervision;
 
-    char const* const stepper_name = "/inferx/stepper/";
 
     int hosts = 4;
     int spares = 2;
@@ -510,12 +510,16 @@ namespace {
             nap(1000);
     }
 
-    /// Hosts and spares: one stepper here, bound by locality id.
+    /// Hosts and spares: one stepper here, bound as "/inferx/<role>/" with
+    /// sequence number <index>. The coordinator finds it through AGAS, not
+    /// through a file, so it works across nodes (files written on another
+    /// node can appear late on the shared file system).
     void run_worker()
     {
         init_supervision(0);    // joins no peers
         hpx::id_type const id = hpx::new_<stepper>(hpx::find_here()).get();
-        hpx::register_with_basename(stepper_name, id, hpx::get_locality_id())
+        hpx::register_with_basename(
+            "/inferx/" + role + "/", id, static_cast<std::size_t>(proc_index))
             .get();
         put(role + std::to_string(proc_index) + ".ready",
             std::to_string(hpx::get_locality_id()));
@@ -542,18 +546,32 @@ namespace {
     clk::time_point marker_seen;
     bool marker_found = false;
 
+    /// A marker may hold the wall-clock time in ns taken just before the
+    /// fault (the runner on this node writes it after a remote signal
+    /// returns); times are then measured from that moment. An empty marker
+    /// counts from when it is seen.
     void poll_markers()
     {
         if (marker_found)
             return;
         for (char const* m : {"host.killed", "host.stopped"})
         {
-            if (exists(m))
+            if (!exists(m))
+                continue;
+            marker_seen = clk::now();
+            marker_found = true;
+            std::string const s = get(m);
+            if (!s.empty() && std::isdigit(static_cast<unsigned char>(s[0])))
             {
-                marker_seen = clk::now();
-                marker_found = true;
-                return;
+                auto const fault_ns = std::stoll(s);
+                auto const now_ns =
+                    std::chrono::duration_cast<std::chrono::nanoseconds>(
+                        std::chrono::system_clock::now().time_since_epoch())
+                        .count();
+                if (now_ns > fault_ns)
+                    marker_seen -= std::chrono::nanoseconds(now_ns - fault_ns);
             }
+            return;
         }
     }
 
@@ -666,20 +684,26 @@ namespace {
         init_supervision(2000);
         auto const run_t0 = clk::now();
 
-        // Localities: hosts and spares announce their ids in ready files.
+        // Hosts and spares: found by name through AGAS.
         std::vector<std::uint32_t> host_locs, spare_locs;
-        auto ready_loc = [](std::string const& name) {
-            if (!wait_file(name + ".ready", 60))
+        std::map<std::uint32_t, hpx::id_type> stepper_of;
+        auto find_role = [&](std::string const& r, int i) {
+            auto f = hpx::find_from_basename(
+                "/inferx/" + r + "/", static_cast<std::size_t>(i));
+            if (f.wait_for(std::chrono::seconds(120)) !=
+                hpx::future_status::ready)
             {
-                say("setup", "ready." + name, "missing", 0);
+                say("setup", "lookup." + r + std::to_string(i), "missing", 0);
                 std::_Exit(3);
             }
-            return static_cast<std::uint32_t>(std::stoul(get(name + ".ready")));
+            hpx::id_type const id = f.get();
+            stepper_of[loc_of(id)] = id;
+            return loc_of(id);
         };
         for (int i = 0; i != hosts; ++i)
-            host_locs.push_back(ready_loc("host" + std::to_string(i)));
+            host_locs.push_back(find_role("host", i));
         for (int i = 0; i != spares; ++i)
-            spare_locs.push_back(ready_loc("spare" + std::to_string(i)));
+            spare_locs.push_back(find_role("spare", i));
 
         // Join every host and spare.
         std::map<std::uint32_t, std::uint64_t> joined;
@@ -706,14 +730,7 @@ namespace {
             owner o;
             o.loc = loc;
             o.epoch = joined.count(loc) ? joined[loc] : 0;
-            auto f = hpx::find_from_basename(stepper_name, loc);
-            if (f.wait_for(std::chrono::seconds(30)) !=
-                hpx::future_status::ready)
-            {
-                say("setup", "lookup", "no_answer", 0);
-                std::_Exit(3);
-            }
-            o.id = f.get();
+            o.id = stepper_of[loc];
             return o;
         };
         for (auto l : host_locs)
@@ -804,6 +821,12 @@ namespace {
                 }
                 if (!dead.empty() || all)
                     break;
+                // F6: every slot but 0 has returned, so host 0 is inside its
+                // stalled snapshot; the runner kills it now.
+                if (scenario == "F6" && seg == fault_seg && !done[0] &&
+                    std::count(done.begin(), done.end(), true) == hosts - 1 &&
+                    !exists("snap.window"))
+                    put("snap.window", "1");
                 if (ms_since(w0) > 60000.0)
                 {
                     hang = true;

@@ -56,6 +56,8 @@ segment, faults in segment 3 on host 0 (and host 1 in F7), poll timeout 500 ms.
 | `stateful_stencil.cpp` | the harness: root, host, spare and coordinator roles, the `stepper` component, recovery and gates |
 | `run_stage2.sh` | runs one scenario a given number of trials on one host and prints the `R:` lines |
 | `stage2.sbatch` | builds the harness against `HPX_INSTALL` and runs the scenarios on one Rostam node |
+| `run_stage2_nodes.sh` | the same across the nodes of an allocation: root and coordinator on the first node, hosts and spares round-robin over the others, so every boundary exchange crosses nodes |
+| `stage2_nodes.sbatch` | builds and runs `run_stage2_nodes.sh` on 3 nodes |
 | `CMakeLists.txt` | standalone build; needs only an HPX install with supervision |
 | `_runs/` | raw output per job, ignored by git |
 
@@ -70,6 +72,19 @@ From the repository root on Rostam:
 sbatch experiments/02_stateful_stencil/stage2.sbatch                          # smoke: 2 trials each
 TRIALS=30 sbatch --time=02:00:00 experiments/02_stateful_stencil/stage2.sbatch   # full run, about 26 min
 ```
+
+Across nodes (3 by default):
+
+```bash
+sbatch experiments/02_stateful_stencil/stage2_nodes.sbatch                          # smoke
+TRIALS=30 sbatch --time=04:00:00 experiments/02_stateful_stencil/stage2_nodes.sbatch   # full run
+```
+
+Across nodes nothing waits on a file written on another node, since such files can appear late on
+the shared file system: the coordinator finds hosts and spares through AGAS, every marker the
+runner waits on is written by the coordinator on the first node, remote processes pick their port
+on their own node and are signalled with `srun --overlap ... pkill`, and a fault marker holds the
+wall-clock time taken just before the signal.
 
 `SCENARIOS="F2 F3"` narrows a run. The coordinator prints one `R:` line per event (detection,
 rollback, replacement, recovery) and one per gate at the end; each trial ends with a `RESULT` line.
