@@ -83,6 +83,7 @@ gates and exit criteria of each stage, is in [`docs/plan.md`](docs/plan.md).
 
 ```text
 experiments/01_stateful_component/  stage 1: one stateful component under supervision
+experiments/02_stateful_stencil/    stage 2: stateful 1D stencil with owner epochs, snapshots and recovery
 bench/setup/                        Rostam environment and HPX build
 bench/check_md_links.py             markdown link check, run in CI
 docs/plan.md                        experiment plan: codes, design, failure matrices, gates, stages
