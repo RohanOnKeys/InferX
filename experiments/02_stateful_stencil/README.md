@@ -18,7 +18,8 @@ Codes used in this document (full list: [plan, codes](../../docs/plan.md#codes))
 | G5 | every fence comes from HPX state or an HPX dispatch error, never from the harness |
 | H5 | owner epochs and snapshots give the failure-free result under the failure scenarios |
 
-**Status:** harness written, not yet run. Design: [plan section 8](../../docs/plan.md#8-stage-2-stateful-1d-stencil).
+**Status:** done on one node, 30 trials per scenario (job 227426); results in
+[`docs/results/stage2.md`](../../docs/results/stage2.md). Design: [plan section 8](../../docs/plan.md#8-stage-2-stateful-1d-stencil).
 HPX: master `161df7fc6`.
 
 ## Question
@@ -67,7 +68,7 @@ From the repository root on Rostam:
 ```bash
 . bench/setup/rostam_env.sh
 sbatch experiments/02_stateful_stencil/stage2.sbatch                          # smoke: 2 trials each
-TRIALS=30 sbatch --time=04:00:00 experiments/02_stateful_stencil/stage2.sbatch   # full run
+TRIALS=30 sbatch --time=02:00:00 experiments/02_stateful_stencil/stage2.sbatch   # full run, about 26 min
 ```
 
 `SCENARIOS="F2 F3"` narrows a run. The coordinator prints one `R:` line per event (detection,

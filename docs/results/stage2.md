@@ -1,0 +1,185 @@
+# Stage 2: stateful 1D stencil, on HPX master (161df7fc6)
+
+Codes used in this document (full list: [plan, codes](../plan.md#codes)):
+
+| Code | Meaning |
+| --- | --- |
+| F0 | no failure; the control run |
+| F1 | kill idle host: SIGKILL a host between segments, while no call to it is in flight |
+| F2 | kill host mid-call: SIGKILL a host during a segment |
+| F3 | zombie host: SIGSTOP a host until HPX fences it, then SIGCONT it |
+| F4 | slow, not dead: SIGSTOP a host for less than the detection time, then SIGCONT |
+| F6 | kill during snapshot: SIGKILL a host while it takes a snapshot |
+| F7 | kill neighbours: SIGKILL the hosts of two adjacent partitions at once |
+| G1 | the final field equals the failure-free reference, value for value |
+| G2 | at most one owner epoch per partition is accepted at any step |
+| G3 | no state or boundary exchange from a fenced owner epoch is accepted |
+| G4a | the run finishes within a bound |
+| G5 | every fence comes from HPX state or an HPX dispatch error, never from the harness |
+| H5 | owner epochs and snapshots give the failure-free result under the failure scenarios |
+| H6 | recovery time follows the number of recomputed steps |
+| H7 | failure-free cost of owner epochs and snapshots is small relative to a stencil step |
+
+**Date:** 2026-12-02. **Cluster:** Rostam, partition `medusa`, node medusa00, one node per job.
+**HPX:** master `161df7fc6a85baa20b915894d4d07c83186cccbc`. **Plan:**
+[`docs/plan.md`](../plan.md) section 8.
+
+Code: [`experiments/02_stateful_stencil/`](../../experiments/02_stateful_stencil/)
+(`stateful_stencil.cpp`, `run_stage2.sh`, `stage2.sbatch`). Earlier results:
+[`stage1.md`](stage1.md).
+
+## Summary
+
+* **H5 holds on one node.** In all 209 trials that ran their scenario, 30 per scenario except 29 for
+  F4, the final field equals a serial failure-free reference value for value, at most one owner
+  epoch per partition was accepted, the run completed, and every fence came from HPX. That covers
+  a host killed idle, mid-segment and during its snapshot, a zombie host, a brief freeze and two
+  neighbours killed at once.
+* **Recovery takes about 1.6 s after a kill mid-segment,** of which about 1.4 s is detection at a
+  500 ms poll timeout. A host killed while idle is found 5 ms after the kill by the error on the
+  next dispatch, and the run commits again 0.23 s after the kill.
+* **The zombie's late boundary messages arrive and are dropped.** In every F3 trial the survivors
+  dropped 1 or 2 stale messages from the resumed host, and no result from a fenced owner was
+  accepted.
+* **A fire-and-forget send to a dead locality kills the sender.** In the first smoke job every
+  neighbour of a killed host terminated with an uncaught `HPX(locality_was_disconnected)` from
+  `hpx::post`. Sending with `hpx::async` and dropping the future removed it.
+* One F4 trial did not start: a port picked as free was taken before a spare could bind it. The
+  harness now restarts a process that fails to start.
+
+## Setup
+
+| Item | Value |
+| --- | --- |
+| Topology | root (locality 0), 4 hosts (1 to 4), 2 spares (5, 6), coordinator (7); one process each, one node |
+| Launch | HPX connect mode, TCP parcelport on `localhost`, `--hpx:threads=4 --hpx:bind=none --hpx:ignore-batch-env` |
+| Toolchain | gcc 15.1.0, cmake 3.29.2, boost 1.91.0, hwloc 2.12.0 (`bench/setup/rostam_env.sh`) |
+| Stencil | heat equation from `1d_stencil_8`; 4 slots of 100000 points in a ring (400000 points); 400 steps; a 5 ms pause per step so faults land inside a segment |
+| Segments | k = 40 steps, 10 segments; a `save_checkpoint` snapshot per slot at the end of each, committed only when all 4 are in |
+| Owner epoch | one generation number, increased on every recovery, carried by every boundary message and result |
+| Detection | `check_admission` on the host's locality, polled every 5 ms by the coordinator, or an error from `dispatch_work`; poll timeout 500 ms on every locality |
+| Recovery | roll every slot back to the last commit, move each dead slot to a spare, increase the generation, re-run the segment |
+| Faults | in segment 3 (steps 80 to 120) on host 0 (slot 0), and host 1 (slot 1) in F7; 0.1 s into the segment for F2, F3, F4, F7; F1 while the coordinator waits before segment 3; F6 while host 0 stalls 3 s in its step-120 snapshot; F4 freeze 200 ms |
+| Reference | the coordinator runs the same stencil serially before the run |
+| Timing | `std::chrono::steady_clock` in the coordinator, from the moment it sees the harness's marker file (polled every 5 ms) |
+
+| Job | Commit | Purpose |
+| --- | --- | --- |
+| 227424 | `33bddab` | smoke, 2 trials per scenario; found the `hpx::post` termination |
+| 227425 | `f859a51` | smoke after the fix, 2 trials per scenario, 2 min 11 s; all gates pass |
+| 227426 | `f859a51` | full run, 30 trials per scenario, 26 min 6 s; every number below unless stated |
+
+## Results (job 227426, 30 trials each)
+
+### Gates
+
+| Scenario | Trials that ran | G1 | G2 | G3 | G4a | G5 |
+| --- | --- | --- | --- | --- | --- | --- |
+| F0 | 30 | 30 | 30 | 30 | 30 | 30 |
+| F1 | 30 | 30 | 30 | 30 | 30 | 30 |
+| F2 | 30 | 30 | 30 | 30 | 30 | 30 |
+| F3 | 30 | 30 | 30 | 30 | 30 | 30 |
+| F4 | 29 | 29 | 29 | 29 | 29 | 29 |
+| F6 | 30 | 30 | 30 | 30 | 30 | 30 |
+| F7 | 30 | 30 | 30 | 30 | 30 | 30 |
+
+Each cell counts the trials that passed. The thirtieth F4 trial did not start (below).
+
+### Detection and recovery
+
+Min and max in ms from the harness marker.
+
+| Scenario | Detected | Host seen dead | First commit after recovery |
+| --- | --- | --- | --- |
+| F1 | slot 0, `dispatch_work` error `locality_was_disconnected` | 5 to 5 | 224 to 230 |
+| F2 | slot 0, admission | 1368 to 1404 | 1588 to 1628 |
+| F3 | slot 0, admission | 1359 to 1404 | 1584 to 1630 |
+| F6 | slot 0, admission | 1259 to 1299 | 1483 to 1523 |
+| F7 | slot 0, admission; slot 1 admission in 23 trials, `target_fenced` at reconfiguration in 7 | 1354 to 1409 | 1579 to 1630 |
+
+F0 and F4 detected nothing and recovered nothing. In every recovery each dead slot moved to a
+spare (slot 0 from locality 1 to 5, slot 1 from 2 to 6), every slot rolled back from the segment
+end at step 120 to the commit at step 80, and the segment ran again: 11 segments run, 10
+committed. F7 needed two reconfigurations in the 7 trials where slot 1's fence showed only then.
+
+From detection to the next commit takes about 220 ms in every scenario: reconfiguring 4 slots
+from the snapshots and re-running one segment of 40 steps at about 5 ms each.
+
+### Stale messages and results
+
+| Scenario | Stale boundary messages dropped | Late results from fenced owners | Results rejected |
+| --- | --- | --- | --- |
+| F3 | 2 in 29 trials, 1 in 1 | 0 | 0 |
+| F1 | 1 in 2 trials, 0 in 28 | 0 | 0 |
+| Others | 0 | 0 | 0 |
+
+In F3 the dropped messages come from the resumed host: it carries on with its old generation, and
+its old neighbours, already reconfigured, drop what it sends. In F1 no host was frozen; the two
+dropped messages are most likely from a survivor's aborted segment arriving after the
+reconfiguration. That is an inference; the sender was not recorded.
+
+### Snapshots
+
+Every snapshot is 800021 bytes per slot (100000 doubles plus the checkpoint header). The longest
+snapshot per run took 1.24 to 2.0 ms, with one run at 9.7 ms (F2).
+
+## The `hpx::post` termination (job 227424)
+
+In the first smoke job each slot sent its boundary values with `hpx::post`. In F1, F2 and F7 the
+neighbours of the killed host also stopped, the coordinator saw them fenced, and the two spares
+ran out in five of those six runs, which did not complete. The logs checked (host 1 in three trials) end in
+
+```text
+terminate called after throwing an instance of 'hpx::detail::exception_with_info<hpx::exception>'
+  what():  HPX(locality_was_disconnected)
+```
+
+and a host that was not a neighbour (host 2) logged nothing. F0, F3, F4 and F6 passed every gate:
+in F3 and F4 the host was frozen rather than dead, and in F6 the neighbours had finished sending
+before the kill. With `hpx::async` in place of `hpx::post` (PR #12), no process terminated in job 227425, and
+in job 227426 only the killed slots were ever detected.
+
+## Harness problems found on the way
+
+| Problem | Fix |
+| --- | --- |
+| Neighbours of a killed host terminated (above) | Boundaries sent with `hpx::async`, future dropped (PR #12) |
+| F4 trial 14 of job 227426: spare 1 failed with `bind: Address already in use`; the coordinator then read an empty ready file and terminated on `stoul` | The runner restarts a process that exits before it is ready, up to three times; the coordinator reports a missing ready file and exits |
+
+## Not established
+
+* Where `hpx::post` raises the error, and whether terminating the sender is intended. Measured:
+  the termination message and that `hpx::async` avoids it. Not measured: the code path.
+* H6: every recovery here rolled back the same 40 steps, so recovery time against recomputed steps
+  is not measured.
+* H7: the failure-free cost of snapshots and generation checks is not measured; there is no run
+  without them yet.
+* Behaviour across nodes, with more hosts, or when the spares run out.
+* Loss of the coordinator, which holds the snapshots; out of scope for this stage.
+
+## Claims and non-claims
+
+Claims, from job 227426 on HPX `161df7fc6`, one node, poll timeout 500 ms:
+
+* With owner epochs, snapshots at segment ends and rollback onto spares, the stencil's final field
+  equals the failure-free reference value for value in all 209 trials that ran: hosts killed idle,
+  mid-segment, during a snapshot and in adjacent pairs, a zombie host and a brief freeze.
+* No result from a fenced owner was accepted, and the zombie's late boundary messages were dropped
+  in every F3 trial.
+* Every fence came from `check_admission` or a `dispatch_work` error.
+* Recovery after a kill mid-segment took 1.58 to 1.63 s from the kill to the next commit, about
+  1.4 s of it detection.
+* In job 227424, `hpx::post` to a locality that had just died terminated the sending process; with
+  `hpx::async` it did not.
+
+Not claimed:
+
+* Any result across nodes, at other sizes, or with another poll timeout.
+* A cost model for snapshots (H7) or for recovery against rollback length (H6).
+* That the `hpx::post` termination is an HPX bug; it may be the intended behaviour of an unhandled
+  error in a fire-and-forget call.
+
+## Next step
+
+Measure H7 (the same F0 run with and without intermediate snapshots) and H6 (rollback length set
+by k), repeat the matrix across nodes, then the LLM runtime with a resident KV cache.
