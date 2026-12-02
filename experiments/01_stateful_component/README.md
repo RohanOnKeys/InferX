@@ -25,7 +25,8 @@ Codes used in this document (full list: [plan, codes](../../docs/plan.md#codes))
 
 **Status:** done, 30 trials per scenario (job 225624); results in
 [`docs/results/stage1.md`](../../docs/results/stage1.md). Follow-up variants (job 225632):
-[plan section 7.5](../../docs/plan.md#75-follow-up-reaching-a-replacement). Design: [plan section 7](../../docs/plan.md#7-stage-1-one-stateful-component-under-supervision).
+[plan section 7.5](../../docs/plan.md#75-follow-up-reaching-a-replacement); filed as
+[hpx#8251](https://github.com/TheHPXProject/hpx/issues/8251). Design: [plan section 7](../../docs/plan.md#7-stage-1-one-stateful-component-under-supervision).
 HPX: master `161df7fc6`.
 
 ## Question

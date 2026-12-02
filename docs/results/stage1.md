@@ -193,7 +193,8 @@ first contact does not change this.
 ## Not established
 
 * Why the root's `force_disconnect` of a dead locality stops existing localities from reaching a
-  locality that joins later. The trigger is isolated (follow-up above); the mechanism is not. An
+  locality that joins later. The trigger is isolated (follow-up above); the mechanism is not.
+  Filed as [hpx#8251](https://github.com/TheHPXProject/hpx/issues/8251). An
   inference from the source: `force_disconnect` changes each locality's record of resolved and
   disconnecting localities in `addressing_service`, and that state may stop a new connection to a
   later locality. Not measured.
@@ -232,6 +233,7 @@ Not claimed:
 
 ## Next step
 
-Run the order stage 2 would use: the replacement joins first, then the root removes the dead host,
-then the clients call the replacement. Write a minimal reproducer of the unreachable newcomer for
-an upstream issue. Then stage 2.
+The unreachable newcomer is filed as [hpx#8251](https://github.com/TheHPXProject/hpx/issues/8251)
+with steps to reproduce. Stage 2 avoids it by starting its spares before any failure and removing
+no locality during a run, so the removal order was not run. Stage 2 results:
+[`stage2.md`](stage2.md).
