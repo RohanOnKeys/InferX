@@ -88,7 +88,7 @@ for TRIAL in $(seq 1 "$TRIALS"); do
     F4) wait_f "$SEG" && { sleep "$KILL_AFTER"; kill -STOP ${HP[0]}; touch "$D/host.stopped"
           sleep "$(awk "BEGIN{print $STOP_MS/1000}")"
           kill -CONT ${HP[0]}; touch "$D/host.resumed"; } ;;
-    F6) wait_f "$D/host0.snapshotting" && { kill -9 ${HP[0]}; touch "$D/host.killed"; } ;;
+    F6) wait_f "$D/snap.window" && { kill -9 ${HP[0]}; touch "$D/host.killed"; } ;;
     F7) wait_f "$SEG" && { sleep "$KILL_AFTER"; kill -9 ${HP[0]} ${HP[1]}; touch "$D/host.killed"; } ;;
   esac
 
