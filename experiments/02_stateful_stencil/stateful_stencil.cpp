@@ -327,12 +327,15 @@ segment_result stepper::run_segment(std::uint64_t gen, std::uint64_t t_end)
             r.t = t;
             return r;
         }
-        // A post to a dead neighbour may throw; the segment then waits until
-        // the coordinator reconfigures this stepper.
+        // hpx::async, not hpx::post: a post to a neighbour that has died
+        // raises locality_was_disconnected outside this thread and
+        // terminates the process (smoke job 227424). With async the error
+        // stays in the future, which is dropped; the segment then waits
+        // until the coordinator reconfigures this stepper.
         try
         {
-            hpx::post<from_right_action>(left, gen, t, u.front());
-            hpx::post<from_left_action>(right, gen, t, u.back());
+            (void) hpx::async<from_right_action>(left, gen, t, u.front());
+            (void) hpx::async<from_left_action>(right, gen, t, u.back());
         }
         catch (...)
         {
