@@ -66,11 +66,24 @@ for TRIAL in $(seq 1 "$TRIALS"); do
       > "$D/$name.log" 2>&1 &
     LAST=$!
   }
-  # Signal a remote role by its command line.
-  rsig() {
-    srun --overlap --nodes=1 --ntasks=1 --nodelist="$2" \
-      pkill "-$1" -f "r-role $3 --r-index $4 --hpx"
+  # Signal agents: one remote helper per target host, started before the
+  # run, that signals its host as soon as a line arrives on its input. A
+  # fault then costs a write to a pipe instead of a new srun, which took
+  # about 100 ms in job 227427. Each agent prints "ready" once, then
+  # "<signal> <wall-clock ns>" after each signal it sends. Its own command
+  # line does not contain the pattern it signals, so pkill cannot hit it.
+  declare -A AFD APID
+  agent() {
+    local name=$1 node=$2 r=$3 i=$4 fd
+    mkfifo "$D/$name.sigin"
+    exec {fd}<>"$D/$name.sigin"
+    srun --overlap --nodes=1 --ntasks=1 --nodelist="$node" \
+      bash -c 'echo ready; while read s; do pkill -"$s" -f "r-role $0 --r-index $1 --hpx"; echo "$s $(date +%s%N)"; done' "$r" "$i" \
+      < "$D/$name.sigin" > "$D/$name.sigout" 2>&1 &
+    AFD[$name]=$fd
+    APID[$name]=$!
   }
+  asig() { echo "$2" >&"${AFD[$1]}"; }
 
   "$BIN" --r-role root --hpx:agas=$H0:$RP --hpx:hpx=$H0:$RP \
     --hpx:expect-connecting-localities $COMMON $ARGS > "$D/root.log" 2>&1 &
@@ -106,27 +119,32 @@ for TRIAL in $(seq 1 "$TRIALS"); do
     done
   done
 
+  agent host0 "${NODE[host0]}" host 0
+  agent host1 "${NODE[host1]}" host 1
+  for a in host0 host1; do
+    for _ in $(seq 600); do grep -q ready "$D/$a.sigout" 2>/dev/null && break; sleep 0.05; done
+    grep -q ready "$D/$a.sigout" 2>/dev/null || echo "RESULT $SCENARIO trial $TRIAL: signal agent $a not ready"
+  done
+
   "$BIN" --r-role coord --r-index 0 --hpx:agas=$H0:$RP --hpx:hpx=$H0:$(port) \
     $COMMON $ARGS > "$D/coord.log" 2>&1 &
   COORD=$!
   wait_f "$D/coord.ready" || echo "RESULT $SCENARIO trial $TRIAL: coordinator not ready"
 
   SEG="$D/seg.$FAULT_SEG.started"
-  N_A=${NODE[host0]}; N_B=${NODE[host1]}
+  T=
   case $SCENARIO in
-    F1) wait_f "$D/idle" && { T=$(now_ns); rsig 9 $N_A host 0; echo $T > "$D/host.killed"; touch "$D/go.on"; } ;;
-    F2) wait_f "$SEG" && { sleep "$KILL_AFTER"; T=$(now_ns); rsig 9 $N_A host 0; echo $T > "$D/host.killed"; } ;;
-    F3) wait_f "$SEG" && { sleep "$KILL_AFTER"; T=$(now_ns); rsig STOP $N_A host 0; echo $T > "$D/host.stopped"
+    F1) wait_f "$D/idle" && { T=$(now_ns); asig host0 9; echo $T > "$D/host.killed"; touch "$D/go.on"; } ;;
+    F2) wait_f "$SEG" && { sleep "$KILL_AFTER"; T=$(now_ns); asig host0 9; echo $T > "$D/host.killed"; } ;;
+    F3) wait_f "$SEG" && { sleep "$KILL_AFTER"; T=$(now_ns); asig host0 STOP; echo $T > "$D/host.stopped"
           wait_f "$D/fenced" || echo "RESULT $SCENARIO trial $TRIAL: coordinator never saw the fence"
-          rsig CONT $N_A host 0; touch "$D/host.resumed"; } ;;
-    F4) wait_f "$SEG" && { sleep "$KILL_AFTER"; T=$(now_ns); rsig STOP $N_A host 0; echo $T > "$D/host.stopped"
+          asig host0 CONT; touch "$D/host.resumed"; } ;;
+    F4) wait_f "$SEG" && { sleep "$KILL_AFTER"; T=$(now_ns); asig host0 STOP; echo $T > "$D/host.stopped"
           sleep "$(awk "BEGIN{print $STOP_MS/1000}")"
-          rsig CONT $N_A host 0; touch "$D/host.resumed"; } ;;
-    F6) wait_f "$D/snap.window" && { T=$(now_ns); rsig 9 $N_A host 0; echo $T > "$D/host.killed"; } ;;
+          asig host0 CONT; touch "$D/host.resumed"; } ;;
+    F6) wait_f "$D/snap.window" && { T=$(now_ns); asig host0 9; echo $T > "$D/host.killed"; } ;;
     F7) wait_f "$SEG" && { sleep "$KILL_AFTER"; T=$(now_ns)
-          rsig 9 $N_A host 0 & K1=$!
-          rsig 9 $N_B host 1 & K2=$!
-          wait $K1 $K2 2>/dev/null
+          asig host0 9; asig host1 9
           echo $T > "$D/host.killed"; } ;;
   esac
 
@@ -134,16 +152,26 @@ for TRIAL in $(seq 1 "$TRIALS"); do
   for _ in $(seq 3000); do kill -0 $COORD 2>/dev/null || break; sleep 0.1; done
   if kill -0 $COORD 2>/dev/null; then EXIT=hung; else wait $COORD; EXIT=rc$?; fi
   grep -h '^R:' "$D"/*.log
+  # Time from the marker to the agent's signal (includes the clock offset
+  # between this node and the agent's node).
+  if [ -n "$T" ]; then
+    for a in host0 host1; do
+      S=$(awk 'NF == 2 {print $2; exit}' "$D/$a.sigout" 2>/dev/null)
+      [ -n "$S" ] && echo "R: scenario=$SCENARIO phase=fault probe=signal_lag.$a role=runner result=ok t_ms=$(awk "BEGIN{printf \"%.1f\", ($S - $T) / 1e6}")"
+    done
+  fi
   echo "RESULT $SCENARIO trial $TRIAL: client exit=$EXIT done=$([ -f "$D/coord.done" ] && echo yes || echo no)"
 
-  # Cleanup: SIGTERM to each srun (it forwards), then pkill -9 on every node.
+  # Cleanup: close the agents' input (they exit at EOF), SIGTERM to each
+  # srun (it forwards), then pkill -9 on every node.
   kill -9 $ROOT $COORD 2>/dev/null
+  for a in "${!AFD[@]}"; do fd=${AFD[$a]}; exec {fd}>&-; kill -TERM ${APID[$a]} 2>/dev/null; done
   for n in "${!PID[@]}"; do kill -TERM ${PID[$n]} 2>/dev/null; done
   sleep 1
   for node in "${WORKERS[@]}"; do
     srun --overlap --nodes=1 --ntasks=1 --nodelist="$node" pkill -9 -f "r-dir $D " 2>/dev/null
   done
   for n in "${!PID[@]}"; do kill -9 ${PID[$n]} 2>/dev/null; done
-  unset PID NODE ROLE IDX
+  unset PID NODE ROLE IDX AFD APID
   wait 2>/dev/null
 done
