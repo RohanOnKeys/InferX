@@ -67,8 +67,9 @@ Source tags: **[langX]** marks a behaviour measured in langX; **[src]** marks a 
 the HPX source at `161df7fc6` and not yet measured; **[s1]** to **[s4]** mark a behaviour measured
 in that InferX stage.
 
-Status: stage 1 done ([`results/stage1.md`](results/stage1.md)); its follow-up (section 7.5)
-isolated the trigger of the unreachable replacement; stage 2 next. This plan is the single source of truth for scope; findings from each
+Status: stage 1 done ([`results/stage1.md`](results/stage1.md)); stage 2 done on one node
+([`results/stage2.md`](results/stage2.md)), with H6, H7 and runs across nodes open; stage 3, the
+LLM runtime with a resident KV cache, next. This plan is the single source of truth for scope; findings from each
 stage are folded back into it.
 
 ---
@@ -204,10 +205,11 @@ Read in the HPX source at `161df7fc6`. Rows that stage 1 measured are repeated w
 | Migration | `hpx::components::migrate` moves a live component; it gives nothing once the source is dead | [src] |
 | Resiliency | Distributed `async_replay` re-runs an action on the next locality when a call fails; it is a retry for stateless actions and depends on the failed call returning an error | [src] |
 
-### 3.4 Measured in stage 1
+### 3.4 Measured in stages 1 and 2
 
-Job 225624, 30 trials per scenario, one node, poll timeout 500 ms; full tables in
-[`results/stage1.md`](results/stage1.md).
+Stage 1: job 225624, 30 trials per scenario, and job 225632 for the reachability variants. Stage 2:
+job 227426, 30 trials per scenario. One node, poll timeout 500 ms. Full tables in
+[`results/stage1.md`](results/stage1.md) and [`results/stage2.md`](results/stage2.md).
 
 | Topic | Finding | Source |
 | --- | --- | --- |
@@ -218,7 +220,10 @@ Job 225624, 30 trials per scenario, one node, poll timeout 500 ms; full tables i
 | Resumed zombie | Answers plain calls with its full state, to both clients; `force_disconnect` cuts it off | [s1] |
 | Brief freeze (200 ms) | No fence | [s1] |
 | Name takeover | Bind refused while the old binding exists; unregister returns the dead id; rebind succeeds; lookups return the new id | [s1] |
-| Reaching a newcomer | After the root force-disconnects a dead locality, existing localities reach a locality that joins later in 2 of 120 calls; without that removal, or with no failure, in 180 of 180. The newcomer reaches them in every case. Mechanism not established | [s1] |
+| Reaching a newcomer | After the root force-disconnects a dead locality, existing localities reach a locality that joins later in 2 of 120 calls; without that removal, or with no failure, in 180 of 180. The newcomer reaches them in every case. Mechanism not established. Filed as [hpx#8251](https://github.com/TheHPXProject/hpx/issues/8251) | [s1] |
+| Fire-and-forget send to a locality that just died | `hpx::post` raised an uncaught `locality_was_disconnected` that terminated the sending process; `hpx::async` keeps the error in the future | [s2] |
+| Fence of a host seen through its components | `check_admission` on the host's locality catches every killed host; a host killed while idle shows first as a `dispatch_work` error 5 ms after the kill | [s2] |
+| Recovery of resident state | Owner epochs, snapshots at segment ends and rollback onto spares give the failure-free result value for value in 209 of 209 trials; 1.58 to 1.63 s from a kill mid-segment to the next commit | [s2] |
 
 ### 3.5 Design rules that follow
 
@@ -230,8 +235,13 @@ Job 225624, 30 trials per scenario, one node, poll timeout 500 ms; full tables i
 4. **Epochs only increase.** An owner epoch is never reused or decreased.
 5. **Detection comes from HPX.** The harness knows when it killed a process; the system under test
    does not use that knowledge.
-6. **Names are not proof of life.** A name can outlive its host [src]; the ownership table, not
+6. **Names are not proof of life.** A name can outlive its host [s1]; the ownership table, not
    AGAS, says who owns a piece of state.
+7. **No fire-and-forget to a host that may die.** Send with `hpx::async` and drop the future;
+   `hpx::post` to a locality that just died terminated the sender [s2].
+8. **No `force_disconnect` during a run.** Spares start before any failure, and a dead host stays
+   fenced until the run ends; a locality that joins after a `force_disconnect` is not reachable
+   from the ones already running [s1], hpx#8251.
 
 ---
 
@@ -243,11 +253,12 @@ Job 225624, 30 trials per scenario, one node, poll timeout 500 ms; full tables i
 | H2 | A name bound by a killed host stays bound to the dead id [src] | 1 | P4 returns no id, or a live one, after F1 | Holds, 30/30 [s1] |
 | H3 | A resumed zombie host still answers; only a check above HPX rejects its results [langX] | 1 | P5 shows no answer from the zombie in F3 | Holds, 30/30 [s1] |
 | H4 | A replacement can take over a dead host's name only after the old binding is removed [src] | 1 | P6 binds without unregistering, or fails after unregistering | Holds, 30/30 [s1] |
-| H5 | Owner epochs and snapshots give the failure-free result under F1 to F7 | 2 | Any run fails G1, G2 or G3 | Open |
-| H6 | Recovery time follows the number of recomputed steps | 2 | Recovery time does not grow with recomputed steps | Open |
-| H7 | Failure-free cost of owner epochs and snapshots is small relative to a stencil step | 2 | Cost above 10 percent of step time at the chosen grain size | Open |
+| H5 | Owner epochs and snapshots give the failure-free result under F1 to F7 | 2 | Any run fails G1, G2 or G3 | Holds on one node, 209/209 trials (F5 is covered by F1, F2, F6, F7) [s2] |
+| H6 | Recovery time follows the number of recomputed steps | 2 | Recovery time does not grow with recomputed steps | Open: every recovery in job 227426 rolled back the same 40 steps |
+| H7 | Failure-free cost of owner epochs and snapshots is small relative to a stencil step | 2 | Cost above 10 percent of step time at the chosen grain size | Open: no run without snapshots yet |
 
-H1 to H4 were expectations from langX and the source; the outcomes come from stage 1, job 225624.
+H1 to H4 were expectations from langX and the source; their outcomes come from stage 1, job
+225624. H5 comes from stage 2, job 227426.
 
 ---
 
@@ -258,10 +269,10 @@ H1 to H4 were expectations from langX and the source; the outcomes come from sta
   later stage.
 - Process checkpointing (CRIU and similar): a restored process is exactly the stale incarnation the
   owner epoch must reject.
-- Accelerators and GPU memory before stage 4.
+- Accelerators and GPU memory before stage 3.
 - Performance claims beyond recovery cost and failure-free overhead.
 - Ray as part of any recovery measured in stages 1 and 2.
-- Model quality of any kind in stage 4.
+- Model quality of any kind in stage 3.
 
 ---
 
@@ -274,7 +285,7 @@ Root, locality 0              work-free; anchors AGAS and the basename names; ou
 Coordinator, late-connecting  ownership table: piece of state -> (host, join epoch, owner epoch);
                               joins every host; decides recovery; holds the snapshots
 Hosts 1..N, late-connecting   hold resident state in components; serve actions on it
-Spare hosts                   started idle; take ownership on recovery (F5)
+Spare hosts                   started idle before any failure; take ownership on recovery
 ```
 
 Stage 1 uses a reduced form: root, one host, two clients and a replacement (section 7.1).
@@ -283,7 +294,9 @@ Stage 1 uses a reduced form: root, one host, two clients and a replacement (sect
 
 - The coordinator is the only writer of the ownership table.
 - Changing an owner: see the old host fenced through HPX, increase the owner epoch, create the
-  state on the new host from a snapshot, rebind the name, then publish the new owner.
+  state on the new host from a snapshot, then publish the new owner. In stage 2 the owner epoch is
+  one generation number for all partitions, increased on every recovery, and the coordinator hands
+  each host its neighbours directly, so no name is rebound.
 - Every state-carrying call and reply carries (piece, owner epoch). A receiver drops anything whose
   owner epoch is not the current one, and counts it.
 
@@ -377,8 +390,9 @@ If a variant isolates an HPX behaviour, it is drafted as an upstream issue with 
 Result (job 225632, 30 trials each): J0, J0q and F5a reach the newcomer in 30/30 trials from both
 clients; F5b in 2/30 from the client and 0/30 from client2. The trigger is the root's
 `force_disconnect` of the dead locality before the newcomer joins; the newcomer's first contact does
-not matter. Remaining: the order stage 2 would use (replacement joins, then removal, then calls),
-and a minimal reproducer for upstream.
+not matter. Filed as [hpx#8251](https://github.com/TheHPXProject/hpx/issues/8251) with steps to
+reproduce. Not pursued further: stage 2 starts its spares before any failure and removes no
+locality during a run (rule 8 in 3.5), so the removal order does not arise there.
 
 ---
 
@@ -386,30 +400,33 @@ and a minimal reproducer for upstream.
 
 ### 8.1 Starting point
 
-`examples/1d_stencil/1d_stencil_8.cpp` at `161df7fc6`. Versions 5 to 7 already keep partitions in
+Modelled on `examples/1d_stencil/1d_stencil_8.cpp` at `161df7fc6`. Versions 5 to 7 already keep partitions in
 `partition_server` components, but one locality drives every step: version 5 runs on one locality,
 and versions 6 and 7 place partitions across localities with a dataflow driven from the main one. Version 8 runs one
 `stepper_server` component per locality, which owns that locality's partitions and pushes boundary
 partitions to its neighbours (`from_left`, `from_right`) into receive buffers keyed by step. The
 neighbours are found with `find_from_basename` under sequence number `get_locality_id()`. That is
-a clean ownership boundary: one stepper per host, one name per stepper. Code derived from it keeps
-its copyright header and names the source file.
+a clean ownership boundary: one stepper per host, one name per stepper.
 
-Changes for InferX:
+The stage 2 harness keeps that structure, `heat()` and the push exchange, and is otherwise written
+anew (`experiments/02_stateful_stencil/`):
 
-- the root does no work, so sequence numbers and the neighbour ring skip locality 0;
-- every boundary message carries the sender's owner epoch, and the receive buffer drops stale ones
-  (a zombie's `from_left(t, p)` is otherwise accepted for step t);
-- each stepper snapshots its partitions every k steps (section 6.3).
+- one partition (slot) per host; the root does no work;
+- a coordinator drives the run in segments of k steps and hands each stepper its neighbours, so
+  no basename lookup is needed;
+- every boundary message carries the generation, and the receive buffer drops stale ones (a
+  zombie's message for step t is otherwise accepted);
+- each stepper returns a `save_checkpoint` snapshot at the end of every segment (section 6.3);
+- boundaries go out with `hpx::async`, not `hpx::post` (rule 7 in 3.5).
 
 ### 8.2 Recovery
 
-- Owner epoch per stepper, kept by the coordinator.
+- Owner epoch: one generation number, kept by the coordinator and increased on every recovery.
 - On a host loss: global rollback first. Every stepper restores the last complete snapshot step,
   because a partition's neighbours need boundary values from the same step. Local recovery from
   logged boundary values is a later comparison, not the first design.
-- The replacement creates its stepper from the snapshot, unbinds the dead host's name and binds
-  its own (H4), and the coordinator publishes the new owner epoch.
+- The coordinator configures a spare's stepper with the dead slot, its neighbours and the
+  snapshot, and reconfigures every other slot under the new generation.
 
 ### 8.3 Reference
 
@@ -419,17 +436,22 @@ values exactly against a failure-free run with the same parameters.
 
 ### 8.4 Parameters
 
-Points per partition, partitions per host, steps and snapshot interval k are chosen in a 2-trial
-sweep so that one step takes long enough to measure H7 and a run stays under a few minutes.
+As run: 4 hosts and 2 spares, 100000 points per slot (400000 in all), 400 steps, k = 40, and a
+5 ms pause per step so that faults land inside a segment. Faults in segment 3 on host 0, and host 1
+in F7.
 
 ### 8.5 Matrix
 
-F0 to F7, 30 trials each after a 2-trial smoke run, on one node, then across nodes.
+F0 to F4, F6 and F7, 30 trials each after a 2-trial smoke run, on one node, then across nodes.
+Every kill recovers onto a spare, so kill and replace (F5) is covered by F1, F2, F6 and F7.
 
 ### 8.6 Exit criterion
 
 G1 to G5 pass across F0 to F7 on Rostam, or a failing gate is explained and reported upstream.
 Recovery cost (H6) and failure-free overhead (H7) are reported.
+
+Met on one node: job 227426, G1 to G5 pass in all 209 trials that ran,
+[`results/stage2.md`](results/stage2.md). Open: H6, H7, and the matrix across nodes.
 
 ---
 
@@ -486,11 +508,12 @@ Stages run in order; each ends with a write-up in `docs/results/`.
 | Stage | Exit criterion |
 | --- | --- |
 | 1: stateful component | Section 7.4; met. Follow-up 7.5: trigger isolated, removal order and reproducer open |
-| 2: stateful 1D stencil | Section 8.6 |
-| 3: Octo-Tiger | The stage 2 recovery on a real application; criterion set after stage 2 |
-| 4: LLM runtime with resident KV cache | Recovery of a request's KV cache on an open model; criterion set after stage 2 |
+| 2: stateful 1D stencil | Section 8.6; met on one node, H6, H7 and across nodes open |
+| 3: LLM runtime with resident KV cache | Recovery of a request's KV cache on an open model; criterion set before the stage starts |
+| 4: Octo-Tiger | The stage 2 recovery on a real application; criterion set before the stage starts; needs an Octo-Tiger build |
 
-Stages 3 and 4 each depend only on stage 2; their order is not fixed yet.
+Stages 3 and 4 each depend only on stage 2. The LLM runtime comes first; Octo-Tiger follows when a
+build is available.
 
 ---
 
@@ -517,9 +540,10 @@ stage NN; `bench/setup/` the Rostam environment and HPX build; `docs/` the plan,
 | Risk | Impact | Mitigation |
 | --- | --- | --- |
 | Calls in flight to a dead host never return [s1] | High | Bound every wait; abandon on fence (3.5) |
-| Names outlive their host [s1] | High | Ownership table is authoritative (3.5 rule 6); the replacement unregisters and rebinds (8.2) |
-| Existing localities cannot reach a locality that joins after a `force_disconnect` [s1] | High | Stage 2 joins spare hosts before any failure, or removes the dead host only after the replacement has joined (7.5) |
-| Snapshot needs the component local [src] | Medium | Each host snapshots its own components and sends the value (6.3) |
+| Names outlive their host [s1] | High | Ownership table is authoritative (3.5 rule 6); stage 2 rebinds no name (8.2) |
+| Existing localities cannot reach a locality that joins after a `force_disconnect` [s1] | High | Spares start before any failure; no `force_disconnect` during a run (3.5 rule 8); hpx#8251 |
+| Fire-and-forget sends to a dead host terminate the sender [s2] | High | `hpx::async` with the future dropped (3.5 rule 7) |
+| Snapshot needs the component local [src] | Medium | Each host snapshots its own components and sends the value (6.3); done in stage 2 |
 | Global rollback hides per-partition costs | Medium | Report recomputed steps; compare local recovery later |
 | Detection too slow without the testing hook | Medium | Report the hook value |
 | Scope creep into stages 3 and 4 | High | Stage order and exit criteria (section 12) |
@@ -536,13 +560,17 @@ stage NN; `bench/setup/` the Rostam environment and HPX build; `docs/` the plan,
 4. Would an "is epoch E still live for target T" check at completion time fit in HPX?
 5. Should admission reject an epoch that does not match the target's current epoch (hpx#7834)?
 6. After `force_disconnect` of a dead locality, localities already running almost never reach a
-   locality that connects later, while it reaches them (section 7.5). Is that expected?
+   locality that connects later, while it reaches them (section 7.5). Is that expected? Filed as
+   [hpx#8251](https://github.com/TheHPXProject/hpx/issues/8251).
+7. `hpx::post` to a locality that has just died raised an uncaught `locality_was_disconnected`
+   that terminated the sending process [s2]. Is that the intended handling of an error in a
+   fire-and-forget call?
 
 ---
 
 ## 16. Definition of done
 
-1. Stage 1 and stage 2 exit criteria met on Rostam.
+1. Stage 1 and stage 2 exit criteria met on Rostam (stage 1 met; stage 2 met on one node).
 2. Results and figures come from documented commands on a clean checkout.
 3. A subset reproduced from a fresh checkout by someone else.
 4. Limits stated: root and coordinator out of scope, detection measured with the testing hook,

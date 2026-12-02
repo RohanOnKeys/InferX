@@ -53,10 +53,10 @@ host is lost.
 | --- | --- |
 | 1 | C++ reproducer: one stateful component under supervision; kill its host; record what clients, name lookups and admission see |
 | 2 | Stateful 1D stencil: partitions as components, an owner epoch per partition, recovery from snapshots, a failure matrix with pass/fail gates |
-| 3 | Octo-Tiger: the same recovery on a real application (planned, unconfirmed) |
-| 4 | LLM runtime with a resident KV cache on an open model |
+| 3 | LLM runtime with a resident KV cache on an open model |
+| 4 | Octo-Tiger: the same recovery on a real application (planned, unconfirmed) |
 
-Stages 3 and 4 each build on stage 2; their order is not fixed yet.
+Stages 3 and 4 each build on stage 2. The LLM runtime comes first.
 
 ## Known HPX gaps that shape the design
 
@@ -67,6 +67,14 @@ Two items found during langX are still open upstream
   reports the target fenced.
 * Admission (`check_admission`, `dispatch_work`) accepts any epoch. InferX checks ownership epochs
   itself before accepting results or state.
+
+Found in InferX:
+
+* After `force_disconnect` of a dead locality, the localities still running cannot reach a locality
+  that connects afterwards ([hpx#8251](https://github.com/TheHPXProject/hpx/issues/8251)). InferX
+  starts spare localities before any failure and removes no locality during a run.
+* `hpx::post` to a locality that has just died terminated the sending process. InferX sends with
+  `hpx::async` and drops the future.
 
 ## Status
 
