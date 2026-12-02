@@ -37,6 +37,25 @@ for TRIAL in $(seq 1 "$TRIALS"); do
     "$BIN" --r-role "$r" --r-index "$i" --hpx:agas=$H:$RP --hpx:hpx=$H:$(port) \
       $COMMON $ARGS "$@" > "$D/$name.log" 2>&1 &
   }
+  # Starts a role and waits for its ready file. A port picked as free can be
+  # taken before the role binds it (job 227426, F4 trial 14), so a role that
+  # exits before it is ready is started again, up to three times.
+  start_ready() {
+    local name=$1 r=$2 i=$3 rf=$4
+    shift 4
+    for attempt in 1 2 3; do
+      start "$name" "$r" "$i" "$@"; LAST=$!
+      for _ in $(seq 1200); do
+        [ -f "$rf" ] && return 0
+        kill -0 $LAST 2>/dev/null || break
+        sleep 0.05
+      done
+      [ -f "$rf" ] && return 0
+      echo "RESULT $SCENARIO trial $TRIAL: $name failed to start, attempt $attempt"
+      kill -9 $LAST 2>/dev/null
+    done
+    return 1
+  }
   echo "== $SCENARIO trial $TRIAL"
 
   "$BIN" --r-role root --hpx:agas=$H:$RP --hpx:hpx=$H:$RP \
@@ -50,13 +69,11 @@ for TRIAL in $(seq 1 "$TRIALS"); do
     if [ "$SCENARIO" = F6 ] && [ "$i" = 0 ]; then
       X=(--r-snap-delay-ms 3000 --r-snap-at $((FAULT_SEG * K)))
     fi
-    start host$i host $i "${X[@]}"; HP[$i]=$!
-    wait_f "$D/host$i.ready" || echo "RESULT $SCENARIO trial $TRIAL: host$i not ready"
+    start_ready host$i host $i "$D/host$i.ready" "${X[@]}"; HP[$i]=$LAST
   done
   SP=()
   for j in $(seq 0 $((SPARES - 1))); do
-    start spare$j spare $j; SP[$j]=$!
-    wait_f "$D/spare$j.ready" || echo "RESULT $SCENARIO trial $TRIAL: spare$j not ready"
+    start_ready spare$j spare $j "$D/spare$j.ready"; SP[$j]=$LAST
   done
   start coord coord 0; COORD=$!
   wait_f "$D/coord.ready" || echo "RESULT $SCENARIO trial $TRIAL: coordinator not ready"

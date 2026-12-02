@@ -668,18 +668,18 @@ namespace {
 
         // Localities: hosts and spares announce their ids in ready files.
         std::vector<std::uint32_t> host_locs, spare_locs;
+        auto ready_loc = [](std::string const& name) {
+            if (!wait_file(name + ".ready", 60))
+            {
+                say("setup", "ready." + name, "missing", 0);
+                std::_Exit(3);
+            }
+            return static_cast<std::uint32_t>(std::stoul(get(name + ".ready")));
+        };
         for (int i = 0; i != hosts; ++i)
-        {
-            wait_file("host" + std::to_string(i) + ".ready", 60);
-            host_locs.push_back(static_cast<std::uint32_t>(
-                std::stoul(get("host" + std::to_string(i) + ".ready"))));
-        }
+            host_locs.push_back(ready_loc("host" + std::to_string(i)));
         for (int i = 0; i != spares; ++i)
-        {
-            wait_file("spare" + std::to_string(i) + ".ready", 60);
-            spare_locs.push_back(static_cast<std::uint32_t>(
-                std::stoul(get("spare" + std::to_string(i) + ".ready"))));
-        }
+            spare_locs.push_back(ready_loc("spare" + std::to_string(i)));
 
         // Join every host and spare.
         std::map<std::uint32_t, std::uint64_t> joined;
