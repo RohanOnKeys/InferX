@@ -82,9 +82,11 @@ TRIALS=30 sbatch --time=04:00:00 experiments/02_stateful_stencil/stage2_nodes.sb
 
 Across nodes nothing waits on a file written on another node, since such files can appear late on
 the shared file system: the coordinator finds hosts and spares through AGAS, every marker the
-runner waits on is written by the coordinator on the first node, remote processes pick their port
-on their own node and are signalled with `srun --overlap ... pkill`, and a fault marker holds the
-wall-clock time taken just before the signal.
+runner waits on is written by the coordinator on the first node, and remote processes pick their
+port on their own node. Faults go through a signal agent per target host, started before the run,
+which signals as soon as a line arrives on its input; a fault marker holds the wall-clock time taken
+just before that line is written, and the runner prints the lag to the agent's signal
+(`signal_lag`).
 
 `SCENARIOS="F2 F3"` narrows a run. The coordinator prints one `R:` line per event (detection,
 rollback, replacement, recovery) and one per gate at the end; each trial ends with a `RESULT` line.
