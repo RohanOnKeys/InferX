@@ -19,7 +19,7 @@ Codes used in this document (full list: [plan, codes](../../docs/plan.md#codes))
 | H5 | owner epochs and snapshots give the failure-free result under the failure scenarios |
 
 **Status:** done on one node (job 227426) and across three nodes (job 227702), 30 trials per
-scenario; results in
+scenario, plus cost runs for H6 and H7 (job 228217); results in
 [`docs/results/stage2.md`](../../docs/results/stage2.md). Design: [plan section 8](../../docs/plan.md#8-stage-2-stateful-1d-stencil).
 HPX: master `161df7fc6`.
 
