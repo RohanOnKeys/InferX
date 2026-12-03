@@ -22,6 +22,8 @@ Source `bench/setup/rostam_env.sh` in the shell before `sbatch`; Slurm passes th
 | [`stage1.md`](results/stage1.md) | follow-up variants J0, J0q, F5a, F5b | `SCENARIOS="J0 J0q F5a F5b" TRIALS=30 sbatch --time=02:00:00 experiments/01_stateful_component/stage1.sbatch` (smoke: without `TRIALS`) | 225626 smoke, 225632 (`d3f1b8a`) |
 | [`stage2.md`](results/stage2.md) | smoke, 2 trials per scenario | `sbatch experiments/02_stateful_stencil/stage2.sbatch` | 227424 (`33bddab`), 227425 (`f859a51`) |
 | [`stage2.md`](results/stage2.md) | full run, 30 trials per scenario | `TRIALS=30 sbatch --time=02:00:00 experiments/02_stateful_stencil/stage2.sbatch` | 227426 (`f859a51`) |
+| [`stage2.md`](results/stage2.md) | three nodes, smoke | `sbatch experiments/02_stateful_stencil/stage2_nodes.sbatch` | 227427 (`43463dd`), 227565 (`1c15cfd`) |
+| [`stage2.md`](results/stage2.md) | three nodes, 30 trials per scenario | `TRIALS=30 sbatch --time=03:00:00 experiments/02_stateful_stencil/stage2_nodes.sbatch` | 227702 (`1c15cfd`) |
 | [`stage1.md`](results/stage1.md), [`stage2.md`](results/stage2.md) | tables from a job log | `bash experiments/01_stateful_component/summarize.sh stage1_<job>.out` | |
 
 Job 225622 predates the probe timing fix (PR #6); its results are valid, its probe times are not.

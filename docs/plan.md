@@ -67,8 +67,8 @@ Source tags: **[langX]** marks a behaviour measured in langX; **[src]** marks a 
 the HPX source at `161df7fc6` and not yet measured; **[s1]** to **[s4]** mark a behaviour measured
 in that InferX stage.
 
-Status: stage 1 done ([`results/stage1.md`](results/stage1.md)); stage 2 done on one node
-([`results/stage2.md`](results/stage2.md)), with H6, H7 and runs across nodes open; stage 3, the
+Status: stage 1 done ([`results/stage1.md`](results/stage1.md)); stage 2 done on one node and
+across three nodes ([`results/stage2.md`](results/stage2.md)), with H6 and H7 open; stage 3, the
 LLM runtime with a resident KV cache, next. This plan is the single source of truth for scope; findings from each
 stage are folded back into it.
 
@@ -208,7 +208,8 @@ Read in the HPX source at `161df7fc6`. Rows that stage 1 measured are repeated w
 ### 3.4 Measured in stages 1 and 2
 
 Stage 1: job 225624, 30 trials per scenario, and job 225632 for the reachability variants. Stage 2:
-job 227426, 30 trials per scenario. One node, poll timeout 500 ms. Full tables in
+job 227426, 30 trials per scenario, and job 227702 for three nodes. One node unless stated, poll
+timeout 500 ms. Full tables in
 [`results/stage1.md`](results/stage1.md) and [`results/stage2.md`](results/stage2.md).
 
 | Topic | Finding | Source |
@@ -223,7 +224,8 @@ job 227426, 30 trials per scenario. One node, poll timeout 500 ms. Full tables i
 | Reaching a newcomer | After the root force-disconnects a dead locality, existing localities reach a locality that joins later in 2 of 120 calls; without that removal, or with no failure, in 180 of 180. The newcomer reaches them in every case. Mechanism not established. Filed as [hpx#8251](https://github.com/TheHPXProject/hpx/issues/8251) | [s1] |
 | Fire-and-forget send to a locality that just died | `hpx::post` raised an uncaught `locality_was_disconnected` that terminated the sending process; `hpx::async` keeps the error in the future | [s2] |
 | Fence of a host seen through its components | `check_admission` on the host's locality catches every killed host; a host killed while idle shows first as a `dispatch_work` error 5 ms after the kill | [s2] |
-| Recovery of resident state | Owner epochs, snapshots at segment ends and rollback onto spares give the failure-free result value for value in 209 of 209 trials; 1.58 to 1.63 s from a kill mid-segment to the next commit | [s2] |
+| Recovery of resident state | Owner epochs, snapshots at segment ends and rollback onto spares give the failure-free result value for value in 209 of 209 trials on one node and 210 of 210 across three nodes; from a kill mid-segment to the next commit 1.58 to 1.63 s on one node, 1.47 to 1.77 s across nodes | [s2] |
+| Host killed while idle, across nodes | Found by admission after 1.35 to 1.46 s in 26 of 30 trials; the next dispatch failed at once (27 to 29 ms) in only 4, against 30 of 30 (5 ms) on one node | [s2] |
 
 ### 3.5 Design rules that follow
 
@@ -253,12 +255,12 @@ job 227426, 30 trials per scenario. One node, poll timeout 500 ms. Full tables i
 | H2 | A name bound by a killed host stays bound to the dead id [src] | 1 | P4 returns no id, or a live one, after F1 | Holds, 30/30 [s1] |
 | H3 | A resumed zombie host still answers; only a check above HPX rejects its results [langX] | 1 | P5 shows no answer from the zombie in F3 | Holds, 30/30 [s1] |
 | H4 | A replacement can take over a dead host's name only after the old binding is removed [src] | 1 | P6 binds without unregistering, or fails after unregistering | Holds, 30/30 [s1] |
-| H5 | Owner epochs and snapshots give the failure-free result under F1 to F7 | 2 | Any run fails G1, G2 or G3 | Holds on one node, 209/209 trials (F5 is covered by F1, F2, F6, F7) [s2] |
+| H5 | Owner epochs and snapshots give the failure-free result under F1 to F7 | 2 | Any run fails G1, G2 or G3 | Holds on one node (209/209 trials) and across three nodes (210/210); F5 is covered by F1, F2, F6, F7 [s2] |
 | H6 | Recovery time follows the number of recomputed steps | 2 | Recovery time does not grow with recomputed steps | Open: every recovery in job 227426 rolled back the same 40 steps |
 | H7 | Failure-free cost of owner epochs and snapshots is small relative to a stencil step | 2 | Cost above 10 percent of step time at the chosen grain size | Open: no run without snapshots yet |
 
 H1 to H4 were expectations from langX and the source; their outcomes come from stage 1, job
-225624. H5 comes from stage 2, job 227426.
+225624. H5 comes from stage 2, jobs 227426 and 227702.
 
 ---
 
@@ -450,8 +452,8 @@ Every kill recovers onto a spare, so kill and replace (F5) is covered by F1, F2,
 G1 to G5 pass across F0 to F7 on Rostam, or a failing gate is explained and reported upstream.
 Recovery cost (H6) and failure-free overhead (H7) are reported.
 
-Met on one node: job 227426, G1 to G5 pass in all 209 trials that ran,
-[`results/stage2.md`](results/stage2.md). Open: H6, H7, and the matrix across nodes.
+Met on one node (job 227426, G1 to G5 pass in all 209 trials that ran) and across three nodes
+(job 227702, 210 of 210), [`results/stage2.md`](results/stage2.md). Open: H6 and H7.
 
 ---
 
@@ -508,7 +510,7 @@ Stages run in order; each ends with a write-up in `docs/results/`.
 | Stage | Exit criterion |
 | --- | --- |
 | 1: stateful component | Section 7.4; met. Follow-up 7.5: trigger isolated, removal order and reproducer open |
-| 2: stateful 1D stencil | Section 8.6; met on one node, H6, H7 and across nodes open |
+| 2: stateful 1D stencil | Section 8.6; met on one node and across three nodes, H6 and H7 open |
 | 3: LLM runtime with resident KV cache | Recovery of a request's KV cache on an open model; criterion set before the stage starts |
 | 4: Octo-Tiger | The stage 2 recovery on a real application; criterion set before the stage starts; needs an Octo-Tiger build |
 
@@ -570,7 +572,7 @@ stage NN; `bench/setup/` the Rostam environment and HPX build; `docs/` the plan,
 
 ## 16. Definition of done
 
-1. Stage 1 and stage 2 exit criteria met on Rostam (stage 1 met; stage 2 met on one node).
+1. Stage 1 and stage 2 exit criteria met on Rostam (both met; H6 and H7 still open).
 2. Results and figures come from documented commands on a clean checkout.
 3. A subset reproduced from a fresh checkout by someone else.
 4. Limits stated: root and coordinator out of scope, detection measured with the testing hook,

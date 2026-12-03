@@ -18,7 +18,8 @@ Codes used in this document (full list: [plan, codes](../../docs/plan.md#codes))
 | G5 | every fence comes from HPX state or an HPX dispatch error, never from the harness |
 | H5 | owner epochs and snapshots give the failure-free result under the failure scenarios |
 
-**Status:** done on one node, 30 trials per scenario (job 227426); results in
+**Status:** done on one node (job 227426) and across three nodes (job 227702), 30 trials per
+scenario; results in
 [`docs/results/stage2.md`](../../docs/results/stage2.md). Design: [plan section 8](../../docs/plan.md#8-stage-2-stateful-1d-stencil).
 HPX: master `161df7fc6`.
 
@@ -77,7 +78,7 @@ Across nodes (3 by default):
 
 ```bash
 sbatch experiments/02_stateful_stencil/stage2_nodes.sbatch                          # smoke
-TRIALS=30 sbatch --time=04:00:00 experiments/02_stateful_stencil/stage2_nodes.sbatch   # full run
+TRIALS=30 sbatch --time=03:00:00 experiments/02_stateful_stencil/stage2_nodes.sbatch   # full run, about 37 min
 ```
 
 Across nodes nothing waits on a file written on another node, since such files can appear late on
