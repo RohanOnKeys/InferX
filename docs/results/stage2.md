@@ -20,18 +20,26 @@ Codes used in this document (full list: [plan, codes](../plan.md#codes)):
 | H6 | recovery time follows the number of recomputed steps |
 | H7 | failure-free cost of owner epochs and snapshots is small relative to a stencil step |
 
-**Date:** 2026-12-02 (one node), 2026-12-03 (three nodes). **Cluster:** Rostam, partition
+**Date:** 2026-12-02 (one node), 2026-12-03 (three nodes and cost runs). **Cluster:** Rostam, partition
 `medusa`; medusa00 for the one-node jobs, medusa02 to medusa04 for the three-node jobs.
 **HPX:** master `161df7fc6a85baa20b915894d4d07c83186cccbc`. **Plan:**
 [`docs/plan.md`](../plan.md) section 8.
 
 Code: [`experiments/02_stateful_stencil/`](../../experiments/02_stateful_stencil/)
 (`stateful_stencil.cpp`, `run_stage2.sh`, `stage2.sbatch`, and for three nodes
-`run_stage2_nodes.sh`, `stage2_nodes.sbatch`). Earlier results:
+`run_stage2_nodes.sh`, `stage2_nodes.sbatch`, and for the cost runs `stage2_cost.sbatch`,
+`cost_summary.sh`). Earlier results:
 [`stage1.md`](stage1.md).
 
 ## Summary
 
+* **Snapshots through the coordinator are cheap only when infrequent (H7).** With 1.5 ms of compute
+  per step and 8 MB per slot, each extra segment costs 24 to 34 ms: snapshots every 200 steps add
+  5.5 percent to a failure-free run, every 40 steps 38 percent, every 10 steps 153 percent. H7
+  holds for k of at least 200 and fails at the k = 40 used in the failure matrix.
+* **After detection, recovery grows linearly with the steps re-run (H6),** at 5.2 ms per step,
+  about one step's time. Detection, 0.9 to 1.5 s, dominates: the re-run is 6 to 22 percent of the
+  time from kill to the next commit.
 * **H5 holds across three nodes.** With every boundary exchange crossing nodes, all 210 trials pass
   G1 to G5 (job 227702, 30 per scenario). Detection and recovery take the same time as on one node,
   except that a host killed while idle is mostly found by admission after about 1.4 s instead of by
@@ -77,6 +85,8 @@ Code: [`experiments/02_stateful_stencil/`](../../experiments/02_stateful_stencil
 | 227427 | `43463dd` | three nodes, smoke; all gates pass, but each fault went through a new `srun` (about 100 ms) |
 | 227565 | `1c15cfd` | three nodes, smoke with signal agents; all gates pass, faults in segment 3 |
 | 227702 | `1c15cfd` | three nodes, 30 trials per scenario, 36 min 49 s; section "Across three nodes" |
+| 228216 | `df67659` | cost runs, smoke, 2 trials per point |
+| 228217 | `df67659` | cost runs, 30 trials per point, 1 h 39 min; section "Cost" |
 
 ## Results (job 227426, 30 trials each)
 
@@ -180,6 +190,58 @@ it mostly does not, and the host is found by HPX's failure detection instead. Wh
 on one node and mostly absent across nodes is not established. Detection spreads more across nodes
 (about 300 ms in F2, against 36 ms on one node); the cause is not established either.
 
+## Cost (job 228217, 30 trials per point)
+
+### Setup
+
+| Item | Value |
+| --- | --- |
+| Node | medusa03, one node, as in the one-node matrix |
+| H7 | F0, no pause per step, 1000000 points per slot (4000000 in all), 400 steps; k = 400, 200, 100, 40, 20, 10. k = 400 is one segment with one snapshot at the end, the baseline. The run time is the coordinator's time for all segments |
+| H6 | F2 with the 5 ms pause per step and 100000 points per slot, as in the matrix; k = 10, 20, 40, 80; host 0 killed half way into segment 3 (k x 2.5 ms after the segment starts) |
+| Labels | each point printed as its own scenario, `H7k<k>` or `H6k<k>` |
+| Summary | `cost_summary.sh`: count, min, median and max per point |
+
+G1 to G5 pass in 30 of 30 trials at every point, 300 of 300.
+
+### H7: failure-free cost of snapshots
+
+Medians of 30. The baseline step takes 608.7 / 400 = 1.52 ms.
+
+| k | Segments | Run time | Over k = 400 | Per extra segment | Min to max |
+| --- | --- | --- | --- | --- | --- |
+| 400 | 1 | 608.7 ms | | | 597.8 to 624.3 |
+| 200 | 2 | 642.2 ms | +33.5 ms, +5.5 % | 33.5 ms | 627.9 to 850.8 |
+| 100 | 4 | 692.2 ms | +83.5 ms, +13.7 % | 27.8 ms | 674.2 to 883.2 |
+| 40 | 10 | 839.3 ms | +230.6 ms, +37.9 % | 25.6 ms | 819.1 to 1050.6 |
+| 20 | 20 | 1077.3 ms | +468.6 ms, +77.0 % | 24.7 ms | 1054.4 to 1466.5 |
+| 10 | 40 | 1540.4 ms | +931.7 ms, +153.1 % | 23.9 ms | 1463.0 to 1927.8 |
+
+The longest snapshot per run, taken by a host on its own partition (8 MB), has a median of 8.6 ms
+at every k (8.4 to 9.2 ms). The rest of each segment's 24 to 34 ms is most likely the transfer of
+4 x 8 MB to the coordinator and the commit; that split is an inference, not measured.
+
+H7 sets the limit at 10 percent of the step time: k = 200 is under it, k = 100 and below are over
+it, and the k = 40 of the failure matrix costs 38 percent at this grain size.
+
+### H6: recovery against rollback length
+
+Medians of 30, in ms from the kill. Every recovery rolled back exactly k steps (for example
+`to_t20_from_seg_end_t30` for k = 10).
+
+| k | Kill to detection | Kill to next commit | Difference | Detection min to max |
+| --- | --- | --- | --- | --- |
+| 10 | 1031.7 | 1101.5 | 69.8 | 1022.0 to 1039.0 |
+| 20 | 908.6 | 1028.7 | 120.1 | 897.5 to 1619.3 |
+| 40 | 1346.8 | 1572.3 | 225.5 | 1337.6 to 1353.1 |
+| 80 | 1535.9 | 1967.2 | 431.3 | 1525.9 to 1551.3 |
+
+The difference, detection to the next commit, fits 17.7 ms plus 5.17 ms per step of k (least
+squares over the four medians, within 1.1 ms at every point), close to one step's time with the 5 ms pause: reconfiguration, then the
+whole segment again. Detection does not follow k; it moves with where the kill falls in the
+failure-detection cycle, which differs between the k values because the kill time is tied to k.
+The re-run is 6 percent of the time to the next commit at k = 10 and 22 percent at k = 80.
+
 ## The `hpx::post` termination (job 227424)
 
 In the first smoke job each slot sent its boundary values with `hpx::post`. In F1, F2 and F7 the
@@ -207,10 +269,10 @@ in job 227426 only the killed slots were ever detected.
 
 * Where `hpx::post` raises the error, and whether terminating the sender is intended. Measured:
   the termination message and that `hpx::async` avoids it. Not measured: the code path.
-* H6: every recovery here rolled back the same 40 steps, so recovery time against recomputed steps
-  is not measured.
-* H7: the failure-free cost of snapshots and generation checks is not measured; there is no run
-  without them yet.
+* How the 24 to 34 ms per segment split between the transfer to the coordinator, the commit and
+  the dispatch; only the snapshot itself (about 8.6 ms) is measured.
+* H7 at other grain sizes: the overhead depends on the ratio of snapshot size to compute per step.
+* H7 for the generation checks alone; they were not switched off separately.
 * Behaviour with more than three nodes, more hosts, other placements, or when the spares run out.
 * Why a dispatch to a host killed while idle fails at once on one node but mostly not across nodes,
   and why detection spreads more across nodes.
@@ -233,14 +295,20 @@ Claims, from job 227426 on HPX `161df7fc6`, one node, poll timeout 500 ms:
 * Across three nodes (job 227702), with every boundary exchange crossing nodes, the same holds in
   all 210 trials, and recovery after a kill mid-segment took 1.47 to 1.77 s to the next commit.
 
+* Snapshots through the coordinator added 5.5 percent to a failure-free run at k = 200 and 38
+  percent at k = 40, with 1.52 ms per step and 8 MB per slot (job 228217).
+* After detection, recovery took 18 ms plus 5.2 ms per re-run step (k = 10 to 80); detection took
+  0.9 to 1.5 s and dominated.
+
 Not claimed:
 
 * Any result beyond three nodes, at other sizes, or with another poll timeout.
-* A cost model for snapshots (H7) or for recovery against rollback length (H6).
+* A cost model beyond this grain size, snapshot size and node.
 * That the `hpx::post` termination is an HPX bug; it may be the intended behaviour of an unhandled
   error in a fire-and-forget call.
 
 ## Next step
 
-Measure H7 (the same F0 run with and without intermediate snapshots) and H6 (rollback length set
-by k), then the LLM runtime with a resident KV cache.
+The LLM runtime with a resident KV cache (stage 3). The cost result carries over: snapshots of a
+large KV cache routed through one coordinator would be expensive, so stage 3 needs either
+infrequent snapshots, smaller deltas, or snapshots kept off the coordinator.

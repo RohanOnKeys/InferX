@@ -79,8 +79,9 @@ Found in InferX:
 ## Status
 
 Stage 1 is done: [`docs/results/stage1.md`](docs/results/stage1.md). Stage 2, the stateful
-stencil, is done on one node and across three nodes:
-[`docs/results/stage2.md`](docs/results/stage2.md). The experiment plan, with the failure scenarios, probes,
+stencil, is done on one node and across three nodes, with its cost measured:
+[`docs/results/stage2.md`](docs/results/stage2.md). Stage 3, the LLM runtime with a resident KV
+cache, is next. The experiment plan, with the failure scenarios, probes,
 gates and exit criteria of each stage, is in [`docs/plan.md`](docs/plan.md).
 
 | Item | Value |

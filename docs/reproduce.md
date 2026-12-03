@@ -24,6 +24,7 @@ Source `bench/setup/rostam_env.sh` in the shell before `sbatch`; Slurm passes th
 | [`stage2.md`](results/stage2.md) | full run, 30 trials per scenario | `TRIALS=30 sbatch --time=02:00:00 experiments/02_stateful_stencil/stage2.sbatch` | 227426 (`f859a51`) |
 | [`stage2.md`](results/stage2.md) | three nodes, smoke | `sbatch experiments/02_stateful_stencil/stage2_nodes.sbatch` | 227427 (`43463dd`), 227565 (`1c15cfd`) |
 | [`stage2.md`](results/stage2.md) | three nodes, 30 trials per scenario | `TRIALS=30 sbatch --time=03:00:00 experiments/02_stateful_stencil/stage2_nodes.sbatch` | 227702 (`1c15cfd`) |
+| [`stage2.md`](results/stage2.md) | cost runs H6, H7 | `TRIALS=30 sbatch experiments/02_stateful_stencil/stage2_cost.sbatch`, then `bash experiments/02_stateful_stencil/cost_summary.sh stage2_cost_<job>.out` | 228216 smoke, 228217 (`df67659`) |
 | [`stage1.md`](results/stage1.md), [`stage2.md`](results/stage2.md) | tables from a job log | `bash experiments/01_stateful_component/summarize.sh stage1_<job>.out` | |
 
 Job 225622 predates the probe timing fix (PR #6); its results are valid, its probe times are not.
