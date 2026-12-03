@@ -20,16 +20,22 @@ Codes used in this document (full list: [plan, codes](../plan.md#codes)):
 | H6 | recovery time follows the number of recomputed steps |
 | H7 | failure-free cost of owner epochs and snapshots is small relative to a stencil step |
 
-**Date:** 2026-12-02. **Cluster:** Rostam, partition `medusa`, node medusa00, one node per job.
+**Date:** 2026-12-02 (one node), 2026-12-03 (three nodes). **Cluster:** Rostam, partition
+`medusa`; medusa00 for the one-node jobs, medusa02 to medusa04 for the three-node jobs.
 **HPX:** master `161df7fc6a85baa20b915894d4d07c83186cccbc`. **Plan:**
 [`docs/plan.md`](../plan.md) section 8.
 
 Code: [`experiments/02_stateful_stencil/`](../../experiments/02_stateful_stencil/)
-(`stateful_stencil.cpp`, `run_stage2.sh`, `stage2.sbatch`). Earlier results:
+(`stateful_stencil.cpp`, `run_stage2.sh`, `stage2.sbatch`, and for three nodes
+`run_stage2_nodes.sh`, `stage2_nodes.sbatch`). Earlier results:
 [`stage1.md`](stage1.md).
 
 ## Summary
 
+* **H5 holds across three nodes.** With every boundary exchange crossing nodes, all 210 trials pass
+  G1 to G5 (job 227702, 30 per scenario). Detection and recovery take the same time as on one node,
+  except that a host killed while idle is mostly found by admission after about 1.4 s instead of by
+  a dispatch error within milliseconds.
 * **H5 holds on one node.** In all 209 trials that ran their scenario, 30 per scenario except 29 for
   F4, the final field equals a serial failure-free reference value for value, at most one owner
   epoch per partition was accepted, the run completed, and every fence came from HPX. That covers
@@ -68,6 +74,9 @@ Code: [`experiments/02_stateful_stencil/`](../../experiments/02_stateful_stencil
 | 227424 | `33bddab` | smoke, 2 trials per scenario; found the `hpx::post` termination |
 | 227425 | `f859a51` | smoke after the fix, 2 trials per scenario, 2 min 11 s; all gates pass |
 | 227426 | `f859a51` | full run, 30 trials per scenario, 26 min 6 s; every number below unless stated |
+| 227427 | `43463dd` | three nodes, smoke; all gates pass, but each fault went through a new `srun` (about 100 ms) |
+| 227565 | `1c15cfd` | three nodes, smoke with signal agents; all gates pass, faults in segment 3 |
+| 227702 | `1c15cfd` | three nodes, 30 trials per scenario, 36 min 49 s; section "Across three nodes" |
 
 ## Results (job 227426, 30 trials each)
 
@@ -123,6 +132,54 @@ reconfiguration. That is an inference; the sender was not recorded.
 Every snapshot is 800021 bytes per slot (100000 doubles plus the checkpoint header). The longest
 snapshot per run took 1.24 to 2.0 ms, with one run at 9.7 ms (F2).
 
+## Across three nodes (job 227702, 30 trials each)
+
+### Setup
+
+| Item | Value |
+| --- | --- |
+| Placement | root and coordinator on medusa02; hosts 0 and 2 and spare 1 on medusa03; hosts 1 and 3 and spare 0 on medusa04, so every boundary exchange crosses nodes |
+| Launch | as on one node, over the cluster network; remote processes started with `srun --overlap`, each picking its port on its own node |
+| Discovery | the coordinator finds hosts and spares by name through AGAS (`/inferx/host/`, `/inferx/spare/`), not through files, which can appear late on another node |
+| Faults | one signal agent per target host, started before the run, signals as soon as a line arrives on its input; the runner writes the fault marker with the wall-clock time just before that line |
+| Signal lag | marker to the agent's signal: 20 to 21 ms in every trial, including any clock offset between the two nodes |
+
+Locality ids vary between trials, since remote processes connect in a different order each time.
+
+### Gates
+
+G1, G2, G3, G4a and G5 pass in 30 of 30 trials of every scenario, F0 to F4, F6 and F7: 210 of 210.
+
+### Detection and recovery
+
+Min and max in ms from the fault marker.
+
+| Scenario | Detected | Host seen dead | First commit after recovery |
+| --- | --- | --- | --- |
+| F1 | slot 0: admission in 26 trials (1348 to 1464), `dispatch_work` error `locality_was_disconnected` in 4 (27 to 29) | see left | 249 to 1772 |
+| F2 | slot 0, admission | 1244 to 1544 | 1472 to 1772 |
+| F3 | slot 0, admission | 1186 to 1363 | 1412 to 1631 |
+| F6 | slot 0, admission | 1147 to 1255 | 1376 to 1483 |
+| F7 | both slots during the segment in 20 trials (1240 to 1361); in 10, one of the two showed only at reconfiguration (`target_fenced` or `locality_was_disconnected`) and a second reconfiguration followed | see left | 1468 to 1622 |
+
+Every recovery rolled back from step 120 to step 80. From detection to the next commit takes
+about 230 ms, as on one node. In every F3 trial the survivors dropped 2 stale boundary messages
+from the resumed host; no late result and no rejected result appeared in any scenario.
+
+### Compared with one node
+
+| | One node (227426) | Three nodes (227702) |
+| --- | --- | --- |
+| Gates | 209 of 209 that ran | 210 of 210 |
+| F2 detection | 1368 to 1404 ms | 1244 to 1544 ms |
+| F1 detection | `dispatch_work` error, 5 ms, 30 of 30 | admission, 1348 to 1464 ms, 26 of 30; dispatch error, 27 to 29 ms, 4 of 30 |
+| Detection to next commit | about 220 ms | about 230 ms |
+
+The F1 difference: on one node the next dispatch to the dead host fails at once, while across nodes
+it mostly does not, and the host is found by HPX's failure detection instead. Why the error is fast
+on one node and mostly absent across nodes is not established. Detection spreads more across nodes
+(about 300 ms in F2, against 36 ms on one node); the cause is not established either.
+
 ## The `hpx::post` termination (job 227424)
 
 In the first smoke job each slot sent its boundary values with `hpx::post`. In F1, F2 and F7 the
@@ -154,7 +211,9 @@ in job 227426 only the killed slots were ever detected.
   is not measured.
 * H7: the failure-free cost of snapshots and generation checks is not measured; there is no run
   without them yet.
-* Behaviour across nodes, with more hosts, or when the spares run out.
+* Behaviour with more than three nodes, more hosts, other placements, or when the spares run out.
+* Why a dispatch to a host killed while idle fails at once on one node but mostly not across nodes,
+  and why detection spreads more across nodes.
 * Loss of the coordinator, which holds the snapshots; out of scope for this stage.
 
 ## Claims and non-claims
@@ -171,10 +230,12 @@ Claims, from job 227426 on HPX `161df7fc6`, one node, poll timeout 500 ms:
   1.4 s of it detection.
 * In job 227424, `hpx::post` to a locality that had just died terminated the sending process; with
   `hpx::async` it did not.
+* Across three nodes (job 227702), with every boundary exchange crossing nodes, the same holds in
+  all 210 trials, and recovery after a kill mid-segment took 1.47 to 1.77 s to the next commit.
 
 Not claimed:
 
-* Any result across nodes, at other sizes, or with another poll timeout.
+* Any result beyond three nodes, at other sizes, or with another poll timeout.
 * A cost model for snapshots (H7) or for recovery against rollback length (H6).
 * That the `hpx::post` termination is an HPX bug; it may be the intended behaviour of an unhandled
   error in a fire-and-forget call.
@@ -182,4 +243,4 @@ Not claimed:
 ## Next step
 
 Measure H7 (the same F0 run with and without intermediate snapshots) and H6 (rollback length set
-by k), repeat the matrix across nodes, then the LLM runtime with a resident KV cache.
+by k), then the LLM runtime with a resident KV cache.
