@@ -25,6 +25,9 @@ STOP_MS=${STOP_MS:-200}    # F4: freeze shorter than one poll window (500 ms)
 
 port() { python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1",0)); print(s.getsockname()[1])'; }
 wait_f() { for _ in $(seq 1200); do [ -f "$1" ] && return 0; sleep 0.05; done; return 1; }
+# Polls every 5 ms, for the segment marker: with k = 10 a segment lasts about
+# 55 ms, so a 50 ms poll could put the fault into the next segment.
+wait_fast() { for _ in $(seq 12000); do [ -f "$1" ] && return 0; sleep 0.005; done; return 1; }
 
 for TRIAL in $(seq 1 "$TRIALS"); do
   D=$OUT/${SCENARIO}_trial$TRIAL
@@ -81,15 +84,15 @@ for TRIAL in $(seq 1 "$TRIALS"); do
   SEG="$D/seg.$FAULT_SEG.started"
   case $SCENARIO in
     F1) wait_f "$D/idle" && { kill -9 ${HP[0]}; touch "$D/host.killed"; touch "$D/go.on"; } ;;
-    F2) wait_f "$SEG" && { sleep "$KILL_AFTER"; kill -9 ${HP[0]}; touch "$D/host.killed"; } ;;
-    F3) wait_f "$SEG" && { sleep "$KILL_AFTER"; kill -STOP ${HP[0]}; touch "$D/host.stopped"
+    F2) wait_fast "$SEG" && { sleep "$KILL_AFTER"; kill -9 ${HP[0]}; touch "$D/host.killed"; } ;;
+    F3) wait_fast "$SEG" && { sleep "$KILL_AFTER"; kill -STOP ${HP[0]}; touch "$D/host.stopped"
           wait_f "$D/fenced" || echo "RESULT $SCENARIO trial $TRIAL: coordinator never saw the fence"
           kill -CONT ${HP[0]}; touch "$D/host.resumed"; } ;;
-    F4) wait_f "$SEG" && { sleep "$KILL_AFTER"; kill -STOP ${HP[0]}; touch "$D/host.stopped"
+    F4) wait_fast "$SEG" && { sleep "$KILL_AFTER"; kill -STOP ${HP[0]}; touch "$D/host.stopped"
           sleep "$(awk "BEGIN{print $STOP_MS/1000}")"
           kill -CONT ${HP[0]}; touch "$D/host.resumed"; } ;;
     F6) wait_f "$D/snap.window" && { kill -9 ${HP[0]}; touch "$D/host.killed"; } ;;
-    F7) wait_f "$SEG" && { sleep "$KILL_AFTER"; kill -9 ${HP[0]} ${HP[1]}; touch "$D/host.killed"; } ;;
+    F7) wait_fast "$SEG" && { sleep "$KILL_AFTER"; kill -9 ${HP[0]} ${HP[1]}; touch "$D/host.killed"; } ;;
   esac
 
   # Bounded wait for the coordinator.

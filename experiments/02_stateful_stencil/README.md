@@ -59,6 +59,8 @@ segment, faults in segment 3 on host 0 (and host 1 in F7), poll timeout 500 ms.
 | `stage2.sbatch` | builds the harness against `HPX_INSTALL` and runs the scenarios on one Rostam node |
 | `run_stage2_nodes.sh` | the same across the nodes of an allocation: root and coordinator on the first node, hosts and spares round-robin over the others, so every boundary exchange crosses nodes |
 | `stage2_nodes.sbatch` | builds and runs `run_stage2_nodes.sh` on 3 nodes |
+| `stage2_cost.sbatch` | cost runs on one node: H7 (no-failure run time against the snapshot interval k) and H6 (recovery time against k) |
+| `cost_summary.sh` | count, min, median and max per sweep point of a cost job |
 | `CMakeLists.txt` | standalone build; needs only an HPX install with supervision |
 | `_runs/` | raw output per job, ignored by git |
 
@@ -88,6 +90,13 @@ port on their own node. Faults go through a signal agent per target host, starte
 which signals as soon as a line arrives on its input; a fault marker holds the wall-clock time taken
 just before that line is written, and the runner prints the lag to the agent's signal
 (`signal_lag`).
+
+Cost runs (H6, H7), one node:
+
+```bash
+TRIALS=30 sbatch experiments/02_stateful_stencil/stage2_cost.sbatch
+bash experiments/02_stateful_stencil/cost_summary.sh stage2_cost_<job>.out
+```
 
 `SCENARIOS="F2 F3"` narrows a run. The coordinator prints one `R:` line per event (detection,
 rollback, replacement, recovery) and one per gate at the end; each trial ends with a `RESULT` line.
