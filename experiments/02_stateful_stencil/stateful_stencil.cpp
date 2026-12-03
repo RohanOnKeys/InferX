@@ -39,7 +39,8 @@
 /// --r-dir DIR, --r-poll-ms N, --r-hosts N (4), --r-spares N (2),
 /// --r-nx N (points per slot, 100000), --r-nt N (steps, 400), --r-k N (steps
 /// per segment, 40), --r-step-sleep-us N (5000), --r-fault-seg N (3),
-/// --r-snap-delay-ms N and --r-snap-at T (F6 target host only).
+/// --r-snap-delay-ms N and --r-snap-at T (F6 target host only), --r-label L
+/// (printed as the scenario; default the scenario).
 
 #include <hpx/hpx.hpp>
 #include <hpx/hpx_start.hpp>
@@ -90,7 +91,7 @@ namespace {
     }
 
     // Per-process settings, from the command line.
-    std::string dir, role, scenario;
+    std::string dir, role, scenario, label;
     int proc_index = 0;
     int poll_ms = 500;
     int step_sleep_us = 5000;
@@ -440,7 +441,7 @@ namespace {
     {
         std::printf("R: scenario=%s phase=%s probe=%s role=%s result=%s "
                     "t_ms=%.1f\n",
-            scenario.c_str(), phase.c_str(), probe.c_str(), role.c_str(),
+            label.c_str(), phase.c_str(), probe.c_str(), role.c_str(),
             result.c_str(), t_ms);
         std::fflush(stdout);
     }
@@ -972,6 +973,9 @@ int main(int argc, char** argv)
     role = arg(argc, argv, "--r-role", "coord");
     proc_index = std::stoi(arg(argc, argv, "--r-index", "0"));
     scenario = arg(argc, argv, "--r-scenario", "F0");
+    // Printed in place of the scenario, so that points of a parameter
+    // sweep (for example H7k40) stay apart in the output.
+    label = arg(argc, argv, "--r-label", scenario.c_str());
     dir = arg(argc, argv, "--r-dir", ".");
     poll_ms = std::stoi(arg(argc, argv, "--r-poll-ms", "500"));
     hosts = std::stoi(arg(argc, argv, "--r-hosts", "4"));
