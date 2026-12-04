@@ -40,13 +40,13 @@ Probes: what stage 1 records after each scenario (section 7.2).
 | P6 | Name takeover | Whether a replacement can bind the dead host's name, with and without unregistering it first, and what P4 returns afterwards |
 | J4 | Joiner lookup | P4 for the joiner's own name, and P1 on the id it returns (J0, J0q) |
 
-Gates: checks every stage 2 run must pass (section 9).
+Gates: checks every stage 2 and stage 3 run must pass (sections 10 and 9.6).
 
 | Code | Gate | Passes when |
 | --- | --- | --- |
-| G1 | Correct result | The final field equals the failure-free reference, value for value |
-| G2 | Single owner | At most one owner epoch per partition is accepted at any step |
-| G3 | No stale write | No state or boundary exchange from a fenced owner epoch is accepted |
+| G1 | Correct result | The result equals the failure-free reference: the stencil field value for value (stage 2), every session's tokens token for token (stage 3) |
+| G2 | Single owner | At most one owner epoch per partition or session is accepted at any time |
+| G3 | No stale write | No state, boundary exchange or token from a fenced owner epoch is accepted |
 | G4a | Run completes | The run finishes within a bound |
 | G4b | Exit paths | Recorded, not gated: how each process left (clean, timeout, killed by the harness) |
 | G5 | Detection from HPX only | Every fence comes from HPX state or an HPX dispatch error, never from the harness |
@@ -69,7 +69,7 @@ in that InferX stage.
 
 Status: stage 1 done ([`results/stage1.md`](results/stage1.md)); stage 2 done on one node and
 across three nodes ([`results/stage2.md`](results/stage2.md)), including its cost runs (H6, H7);
-stage 3, the LLM runtime with a resident KV cache, next. This plan is the single source of truth for scope; findings from each
+stage 3, the LLM runtime with a resident KV cache, planned in section 9. This plan is the single source of truth for scope; findings from each
 stage are folded back into it.
 
 ---
@@ -85,6 +85,7 @@ stage are folded back into it.
 | HPX checkpoint at `161df7fc6` | `libs/full/checkpoint/include/hpx/checkpoint/checkpoint.hpp` | Section 6.3 |
 | HPX migration and resiliency at `161df7fc6` | `migrate_component.hpp`, `async_replay_distributed.hpp`, `resiliency_cpos.hpp` | Section 3.3 |
 | HPX `examples/1d_stencil/` at `161df7fc6` | `1d_stencil_5` to `_8` | Section 8.1 |
+| [byekrang/llama.cpp](https://github.com/byekrang/llama.cpp), branch `hpx-run-level-analyzer` | README, file layout, `tools/hpx-continuous-batch-gate/engine.h` and `CMakeLists.txt` | Section 9.1 |
 
 ---
 
@@ -260,6 +261,11 @@ timeout 500 ms. Full tables in
 | H6 | Recovery time follows the number of recomputed steps | 2 | Recovery time does not grow with recomputed steps | Holds for the part after detection: 18 ms plus 5.2 ms per re-run step; detection (0.9 to 1.5 s) dominates [s2] |
 | H7 | Failure-free cost of owner epochs and snapshots is small relative to a stencil step | 2 | Cost above 10 percent of step time at the chosen grain size | Holds for k of at least 200 (5.5 %); fails at k = 100 (13.7 %) and at the matrix's k = 40 (37.9 %), with 1.52 ms per step and 8 MB per slot [s2] |
 
+| H8 | Recovering a session onto a spare engine gives the reference tokens, with R1 and with R2 | 3 | A G1 divergence that is not at a near-tie (9.5) | Open |
+| H9 | No token from a zombie engine reaches the client once its owner epoch is fenced | 3 | G3 fails in F3 | Open |
+| H10 | R2 recovers a session faster than R1 beyond some session length | 3 | R1 is faster at every tested length | Open |
+| H11 | One snapshot per turn costs little next to decoding | 3 | Failure-free tokens per second drop by more than 10 percent with R2 snapshots | Open |
+
 H1 to H4 were expectations from langX and the source; their outcomes come from stage 1, job
 225624. H5 comes from stage 2, jobs 227426 and 227702; H6 and H7 from job 228217.
 
@@ -268,11 +274,11 @@ H1 to H4 were expectations from langX and the source; their outcomes come from s
 ## 5. Non-goals
 
 - Root-loss recovery (out of scope since RayX experiment 70).
-- Coordinator-loss recovery in stages 1 and 2. The coordinator holds the snapshots; its loss is a
-  later stage.
+- Coordinator-loss recovery in stages 1 to 3. The coordinator holds the ownership table; its loss
+  is a later stage.
 - Process checkpointing (CRIU and similar): a restored process is exactly the stale incarnation the
   owner epoch must reject.
-- Accelerators and GPU memory before stage 3.
+- Accelerators and GPU memory; stage 3 runs on CPU.
 - Performance claims beyond recovery cost and failure-free overhead.
 - Ray as part of any recovery measured in stages 1 and 2.
 - Model quality of any kind in stage 3.
@@ -459,7 +465,108 @@ Met on one node (job 227426, G1 to G5 pass in all 209 trials that ran) and acros
 
 ---
 
-## 9. Gates (stage 2)
+## 9. Stage 3: LLM runtime with a resident KV cache
+
+### 9.1 Starting point
+
+[byekrang/llama.cpp](https://github.com/byekrang/llama.cpp) ("llama-hpx"), branch
+`hpx-run-level-analyzer`, puts an HPX serving layer around llama.cpp. In
+`tools/hpx-continuous-batch-gate/` it builds a static library, `llama-hpx-engine`, whose `engine`
+class is an HPX actor: it alone owns llama.cpp's mutable state (context, batch, KV memory), and
+callers submit requests through a typed inbox and receive futures and token streams. Exact-session
+reuse keeps a session's KV cache resident in a slot across requests, so a request that extends the
+session skips the prefill of its prefix, with byte-identical output. The engine runs in one process:
+it has no failed engine, no second locality and no way to save or restore a slot's state.
+
+InferX links `llama-hpx-engine` at a pinned commit, built on Rostam next to InferX; none of the
+fork's code is copied into this repository. Stage 3 needs two hooks in the engine, export and import
+of one session slot's KV state through llama.cpp's per-sequence state functions
+(`llama_state_seq_get_data`, `llama_state_seq_set_data`); they go to the fork as pull requests, and
+their behaviour at the pinned commit is checked before the harness depends on it.
+
+### 9.2 Processes
+
+```text
+Root, locality 0               work-free; outside the failure scope
+Coordinator, late-connecting   session table: session -> (engine, owner epoch, accepted tokens);
+                               routes turns; delivers each token to the client once; decides recovery
+Engines 1..N, late-connecting  one llama-hpx-engine each, model loaded; hold the session slots
+Spare engines                  started before any failure with the model loaded (rule 8 in 3.5)
+```
+
+One engine per locality, so losing a locality loses exactly that engine's sessions.
+
+### 9.3 Workload
+
+- S concurrent sessions (4), each of T turns (3); each turn's prompt extends the session; at most M
+  new tokens per turn (64); greedy sampling with a fixed seed; prompts from fixtures in the
+  repository.
+- Reference: the same sessions with no failure on one engine, recorded token by token.
+- Session length is swept for H10 by the length of the fixture prompts.
+
+### 9.4 Ownership and the token path
+
+- Every token an engine produces carries (session, owner epoch, index). The coordinator accepts a
+  token only from the session's current owner epoch and only at the next index; anything else is
+  dropped and counted.
+- On a fence (admission or a dispatch error, as in stage 2), the coordinator increases the
+  session's owner epoch, chooses a spare and recovers the session there.
+
+### 9.5 Recovery
+
+- **R1, recompute:** the spare prefills the whole session (prompts and accepted tokens) as one
+  request and continues decoding. Nothing is saved while the session runs.
+- **R2, snapshot:** the owning engine exports the session's KV state at the end of each turn, and
+  the coordinator has it stored on another engine, not on itself (stage 2: snapshots through one
+  coordinator are expensive). The spare imports the latest snapshot, prefills the tokens accepted
+  after it, and continues.
+- R1 changes the batch shape: one long prefill in place of step-by-step decoding. The fork measured
+  that such a change can flip a greedy near-tie (one of 40 requests in its same-session prefix
+  reuse). G1 therefore reports exact matches and, for each divergence, the logit margin at the
+  first differing token; a divergence at a near-tie is reported apart from a recovery error. R2
+  restores the saved state, so its tokens are expected to match exactly.
+
+### 9.6 Gates (stage 3)
+
+- **G1:** every session's tokens equal the reference token for token; divergences at a near-tie
+  reported separately (9.5).
+- **G2:** one owner epoch per session at a time; no token delivered twice or out of order.
+- **G3:** no token from a fenced owner epoch reaches the client.
+- **G4a:** every session completes within a bound.
+- **G5:** every fence comes from HPX supervision state or a dispatch error.
+
+### 9.7 Matrix
+
+F0 to F4, F6 and F7, each with R1 and with R2: 30 trials after a 2-trial smoke run, on one node,
+then on three nodes. "Host" is an engine locality: F1 kills an engine between turns with sessions
+resident, F2 during generation, F3 freezes it until fenced, F6 kills it while it exports a snapshot,
+F7 kills two engines at once.
+
+### 9.8 Models
+
+SmolLM2 for development; Gemma for the measured runs, at two sizes, so that recovery time and
+snapshot cost can be set against the KV cache size per token. Model files (GGUF) are downloaded
+once on the Rostam login node and are not stored in the repository.
+
+### 9.9 Measured
+
+| Metric | Definition |
+| --- | --- |
+| Recovery latency | kill to the next token delivered for the session |
+| Tokens re-prefilled | R1: the whole session; R2: the tokens after the snapshot |
+| Snapshot cost | bytes per session and per token; time to export and to import |
+| Failure-free overhead | tokens per second with R2 snapshots against none (H11) |
+| Crossover | session length beyond which R2 recovers faster than R1 (H10) |
+
+### 9.10 Exit criterion
+
+G1 to G5 pass across the matrix for R1 and R2, on one node and on three nodes, or a failing gate is
+explained; the R1 and R2 crossover reported for SmolLM2 and both Gemma sizes. Write-up in
+`docs/results/stage3.md`.
+
+---
+
+## 10. Gates (stage 2)
 
 - **G1:** final field equals the reference in every run.
 - **G2:** at most one owner epoch per stepper accepted per step.
@@ -471,7 +578,7 @@ Met on one node (job 227426, G1 to G5 pass in all 209 trials that ran) and acros
 
 ---
 
-## 10. Metrics and records
+## 11. Metrics and records
 
 | Metric | Definition |
 | --- | --- |
@@ -490,7 +597,7 @@ Met on one node (job 227426, G1 to G5 pass in all 209 trials that ran) and acros
 
 ---
 
-## 11. Rostam setup
+## 12. Rostam setup
 
 1. HPX master `161df7fc6` with `HPX_WITH_SUPERVISION=ON` (which turns on force disconnect and fault
    tolerance), networking and the TCP parcelport. Build: `bench/setup/build_hpx.sh`.
@@ -505,7 +612,7 @@ Met on one node (job 227426, G1 to G5 pass in all 209 trials that ran) and acros
 
 ---
 
-## 12. Stages
+## 13. Stages
 
 Stages run in order; each ends with a write-up in `docs/results/`.
 
@@ -513,7 +620,7 @@ Stages run in order; each ends with a write-up in `docs/results/`.
 | --- | --- |
 | 1: stateful component | Section 7.4; met. Follow-up 7.5: trigger isolated, removal order and reproducer open |
 | 2: stateful 1D stencil | Section 8.6; met on one node and across three nodes; H6 holds, H7 holds for k of at least 200 |
-| 3: LLM runtime with resident KV cache | Recovery of a request's KV cache on an open model; criterion set before the stage starts |
+| 3: LLM runtime with resident KV cache | Section 9.10 |
 | 4: Octo-Tiger | The stage 2 recovery on a real application; criterion set before the stage starts; needs an Octo-Tiger build |
 
 Stages 3 and 4 each depend only on stage 2. The LLM runtime comes first; Octo-Tiger follows when a
@@ -521,7 +628,7 @@ build is available.
 
 ---
 
-## 13. Repository and conventions
+## 14. Repository and conventions
 
 Layout as in the README. `experiments/NN_<name>/` holds the code, job scripts and curated results of
 stage NN; `bench/setup/` the Rostam environment and HPX build; `docs/` the plan, `results/` and
@@ -539,7 +646,7 @@ stage NN; `bench/setup/` the Rostam environment and HPX build; `docs/` the plan,
 
 ---
 
-## 14. Risks
+## 15. Risks
 
 | Risk | Impact | Mitigation |
 | --- | --- | --- |
@@ -551,11 +658,11 @@ stage NN; `bench/setup/` the Rostam environment and HPX build; `docs/` the plan,
 | Global rollback hides per-partition costs | Medium | Report recomputed steps; compare local recovery later |
 | Snapshots through one coordinator are expensive at short intervals [s2] | High for stage 3 (a KV cache is large) | Infrequent snapshots, deltas, or snapshots kept off the coordinator |
 | Detection too slow without the testing hook | Medium | Report the hook value |
-| Scope creep into stages 3 and 4 | High | Stage order and exit criteria (section 12) |
+| Scope creep into stages 3 and 4 | High | Stage order and exit criteria (section 13) |
 
 ---
 
-## 15. Open questions for HPX maintainers
+## 16. Open questions for HPX maintainers
 
 1. A new call to a killed, fenced host fails with `locality_was_disconnected`, but a call in
    flight at the kill never returns [s1]. Is the in-flight case meant to stay unresolved
@@ -573,7 +680,7 @@ stage NN; `bench/setup/` the Rostam environment and HPX build; `docs/` the plan,
 
 ---
 
-## 16. Definition of done
+## 17. Definition of done
 
 1. Stage 1 and stage 2 exit criteria met on Rostam (both met, H6 and H7 measured).
 2. Results and figures come from documented commands on a clean checkout.
