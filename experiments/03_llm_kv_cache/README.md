@@ -1,0 +1,74 @@
+# 03: LLM runtime with a resident KV cache
+
+Codes used in this document (full list: [plan, codes](../../docs/plan.md#codes)):
+
+| Code | Meaning |
+| --- | --- |
+| C1 | base builds: the fork at the pinned commit builds against HPX `161df7fc6` and its engine smoke tests pass |
+| C2 | stable reference: the same sessions run twice on one engine give identical tokens |
+| C3 | snapshot round trip: a session exported mid-session and imported into a fresh engine on another locality continues with the same tokens |
+| C4 | recompute baseline: a session re-prefilled whole on a fresh engine continues with the reference tokens, or diverges only at a near-tie |
+| C5 | token path: with engines on separate localities and no failure, every session's tokens are delivered once, in order, equal to the reference |
+| R1 | recompute: the spare engine prefills the whole session, then continues decoding |
+| R2 | snapshot: the spare engine imports the latest saved KV state, prefills the tokens after it, then continues |
+| F0 | no failure; the control run |
+| F1 | kill idle host: SIGKILL an engine between turns, with sessions resident |
+| F2 | kill host mid-call: SIGKILL an engine during generation |
+| F3 | zombie host: SIGSTOP an engine until HPX fences it, then SIGCONT it |
+| F4 | slow, not dead: SIGSTOP an engine for less than the detection time, then SIGCONT |
+| F6 | kill during snapshot: SIGKILL an engine while it exports a snapshot |
+| F7 | kill neighbours: SIGKILL two engines at once |
+| G1 | every session's tokens equal the reference token for token; divergences at a near-tie reported separately |
+| G2 | one owner epoch per session at a time; no token delivered twice or out of order |
+| G3 | no token from a fenced owner epoch reaches the client |
+| G4a | every session completes within a bound |
+| G5 | every fence comes from HPX state or an HPX dispatch error, never from the harness |
+| H8 to H11 | stage 3 hypotheses, [plan section 4](../../docs/plan.md#4-hypotheses) |
+
+**Status:** test plan written; no code or results yet. Design: [plan section 9](../../docs/plan.md#9-stage-3-llm-runtime-with-a-resident-kv-cache).
+HPX: master `161df7fc6`. Engine: `llama-hpx-engine` from
+[byekrang/llama.cpp](https://github.com/byekrang/llama.cpp), branch `hpx-run-level-analyzer`, at a
+pinned commit, built on Rostam and not copied here.
+
+## Question
+
+When the locality that holds a session's KV cache dies or freezes, can a spare engine take the
+session over and produce exactly the tokens a failure-free run would, without the old engine's
+tokens reaching the client, and is recomputing the session or restoring a snapshot the faster way
+back?
+
+## Test sequence
+
+Each step starts only when the one before it passes; every full run follows a 2-trial smoke run.
+
+| Step | What | Model | Where | Passes when |
+| --- | --- | --- | --- | --- |
+| 1 | C1: build the fork and run its engine smoke tests | SmolLM2 | one node | C1 |
+| 2 | C2: stable reference | SmolLM2 | one node | C2, 30 runs |
+| 3 | C3 and C4, after adding the export and import hooks | SmolLM2 | one node | C3 exact in 30 of 30; C4 rate recorded |
+| 4 | C5: engines on separate localities, F0 | SmolLM2 | one node | C5, 30 runs |
+| 5 | Failure matrix: F0 to F4, F6, F7, each with R1 and R2 | SmolLM2 | one node | G1 to G5, 30 trials each |
+| 6 | Crossover and cost: session length swept; tokens per second with and without snapshots | SmolLM2, then Gemma at two sizes | one node | H10, H11 measured |
+| 7 | Failure matrix on the measured models | Gemma at two sizes | one node | G1 to G5, 30 trials each |
+| 8 | Failure matrix across three nodes | Gemma, the smaller size | three nodes | G1 to G5, 30 trials each |
+
+C3 checks the premise of R2 and C4 the premise of the near-tie rule for R1, before any failure
+depends on them. A C3 failure stops the stage until it is understood.
+
+## Workload
+
+Four concurrent sessions of three turns each; every turn's prompt extends its session; at most 64
+new tokens per turn; greedy sampling with a fixed seed; prompts from fixtures kept in this folder.
+The reference is the same sessions on one engine with no failure, recorded token by token.
+
+## What each run records
+
+| Record | For |
+| --- | --- |
+| Every delivered token as (session, owner epoch, index, token id) | G1, G2, G3 |
+| Dropped tokens: stale epoch, duplicate index, out of order | G2, G3 |
+| First differing token and its logit margin, per divergence | G1, C4 |
+| Fence time and source (admission or dispatch error) | G5 |
+| Kill to the next token delivered for each affected session | recovery latency |
+| Snapshot bytes, export time, import time | H10, H11 |
+| Tokens per second, failure-free, with and without snapshots | H11 |

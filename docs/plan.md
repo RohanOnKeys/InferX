@@ -62,6 +62,27 @@ Hypotheses (section 4):
 | H5 | Owner epochs and snapshots give the failure-free result under F1 to F7 |
 | H6 | Recovery time follows the number of recomputed steps |
 | H7 | Failure-free cost of owner epochs and snapshots is small relative to a stencil step |
+| H8 | Recovering a session onto a spare engine gives the reference tokens, by recompute and by snapshot |
+| H9 | No token from a zombie engine reaches the client once its owner epoch is fenced |
+| H10 | Snapshot recovery beats recompute beyond some session length |
+| H11 | Taking a session snapshot per turn costs little next to decoding |
+
+Stage 3 foundation checks, run before any failure is injected (section 9.11):
+
+| Code | Check | Passes when |
+| --- | --- | --- |
+| C1 | Base builds | The fork at the pinned commit builds against HPX `161df7fc6` and its engine smoke tests pass on Rostam |
+| C2 | Stable reference | The same sessions run twice on one engine give identical tokens |
+| C3 | Snapshot round trip | A session exported mid-session and imported into a fresh engine on another locality continues with the same tokens as the uninterrupted run |
+| C4 | Recompute baseline | A session re-prefilled whole on a fresh engine continues with the reference tokens, or diverges only at a near-tie; the rate is recorded |
+| C5 | Token path | With engines on separate localities and no failure, the coordinator delivers every session's tokens once, in order, equal to the reference |
+
+Stage 3 recovery strategies (section 9.5):
+
+| Code | Strategy | What the spare engine does |
+| --- | --- | --- |
+| R1 | Recompute | Prefill the whole session, prompts and accepted tokens, then continue decoding |
+| R2 | Snapshot | Import the session's latest saved KV state, prefill the tokens accepted after it, then continue decoding |
 
 Source tags: **[langX]** marks a behaviour measured in langX; **[src]** marks a statement read in
 the HPX source at `161df7fc6` and not yet measured; **[s1]** to **[s4]** mark a behaviour measured
@@ -563,6 +584,26 @@ once on the Rostam login node and are not stored in the repository.
 G1 to G5 pass across the matrix for R1 and R2, on one node and on three nodes, or a failing gate is
 explained; the R1 and R2 crossover reported for SmolLM2 and both Gemma sizes. Write-up in
 `docs/results/stage3.md`.
+
+### 9.11 Test sequence
+
+Each step starts only when the one before it passes, with a 2-trial smoke run before every full
+run, as in stages 1 and 2.
+
+| Step | What | Model | Where | Passes when |
+| --- | --- | --- | --- | --- |
+| 1 | C1: build the fork and run its engine smoke tests | SmolLM2 | one node | C1 |
+| 2 | C2: stable reference | SmolLM2 | one node | C2, 30 runs |
+| 3 | C3 and C4: snapshot round trip and recompute baseline, after adding the export and import hooks | SmolLM2 | one node | C3 exact in 30 of 30; C4 rate recorded |
+| 4 | C5: engines on separate localities, the coordinator's token path, F0 | SmolLM2 | one node | C5, 30 runs |
+| 5 | Failure matrix (9.7): F0 to F4, F6, F7, each with R1 and R2 | SmolLM2 | one node | G1 to G5, 30 trials each (H8, H9) |
+| 6 | Crossover and cost: session length swept, R1 against R2; tokens per second with and without snapshots | SmolLM2, then Gemma at two sizes | one node | H10, H11 measured |
+| 7 | Failure matrix on the measured models | Gemma at two sizes | one node | G1 to G5, 30 trials each |
+| 8 | Failure matrix across three nodes | Gemma, the smaller size | three nodes | G1 to G5, 30 trials each |
+
+C3 checks the premise of R2 (restored state continues exactly) and C4 the premise of the near-tie
+rule for R1, before any failure depends on them. A C3 failure stops the stage until it is
+understood; a C4 divergence rate is a result in itself.
 
 ---
 
