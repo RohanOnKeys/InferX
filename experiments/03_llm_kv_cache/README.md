@@ -25,10 +25,32 @@ Codes used in this document (full list: [plan, codes](../../docs/plan.md#codes))
 | G5 | every fence comes from HPX state or an HPX dispatch error, never from the harness |
 | H8 to H11 | stage 3 hypotheses, [plan section 4](../../docs/plan.md#4-hypotheses) |
 
-**Status:** test plan written; no code or results yet. Design: [plan section 9](../../docs/plan.md#9-stage-3-llm-runtime-with-a-resident-kv-cache).
+**Status:** test plan written; step 1 job (`c1.sbatch`) ready, not yet run. Design: [plan section 9](../../docs/plan.md#9-stage-3-llm-runtime-with-a-resident-kv-cache).
 HPX: master `161df7fc6`. Engine: `llama-hpx-engine` from
 [byekrang/llama.cpp](https://github.com/byekrang/llama.cpp), branch `hpx-run-level-analyzer`, at a
 pinned commit, built on Rostam and not copied here.
+
+## Step 1 (C1): setup and build
+
+Once, on the Rostam login node (compute nodes may have no internet):
+
+```bash
+mkdir -p /work/rohan/src /work/rohan/models
+git clone --filter=blob:none https://github.com/byekrang/llama.cpp.git /work/rohan/src/llama-hpx
+git -C /work/rohan/src/llama-hpx checkout -q d6a73699c7a17ffa5008ff6d20e5cf8294cb7f2f
+curl -L -o /work/rohan/models/smollm2-360m-instruct-q8_0.gguf   https://huggingface.co/HuggingFaceTB/SmolLM2-360M-Instruct-GGUF/resolve/main/smollm2-360m-instruct-q8_0.gguf
+```
+
+Then, from the repository root:
+
+```bash
+. bench/setup/rostam_env.sh
+sbatch experiments/03_llm_kv_cache/c1.sbatch
+```
+
+`c1.sbatch` builds the fork's `llama-hpx-engine` and its engine smoke tests against `HPX_INSTALL`
+and runs each smoke test with `--model`; each prints `SMOKE <name> rc=<code> ms=<time>`, and the
+job ends with the pass and fail counts.
 
 ## Question
 
