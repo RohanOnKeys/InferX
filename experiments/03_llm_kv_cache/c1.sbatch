@@ -15,7 +15,9 @@
 # the model to MODEL; experiments/03_llm_kv_cache/README.md has the commands.
 # Submit from the repository root after sourcing bench/setup/rostam_env.sh:
 #   sbatch experiments/03_llm_kv_cache/c1.sbatch
-# Optional: ENGINE_SRC, ENGINE_COMMIT, MODEL, SMOKE_TIMEOUT_S (default 600).
+# Optional: ENGINE_SRC, ENGINE_COMMIT, MODEL, SMOKE_TIMEOUT_S (default 600),
+# GGML_OPENMP (default ON; OFF uses ggml's own thread pool, as on the fork's
+# macOS development builds), SMOKES (space-separated subset of the tests).
 
 cd "${SLURM_SUBMIT_DIR:-$PWD}"
 . bench/setup/rostam_env.sh   # before set -u: Lmod is not -u safe
@@ -26,17 +28,19 @@ ENGINE_SRC=${ENGINE_SRC:-/work/$USER/src/llama-hpx}
 ENGINE_COMMIT=${ENGINE_COMMIT:-d6a73699c7a17ffa5008ff6d20e5cf8294cb7f2f}
 MODEL=${MODEL:-/work/$USER/models/smollm2-360m-instruct-q8_0.gguf}
 TMO=${SMOKE_TIMEOUT_S:-600}
-B=$ENGINE_SRC/build-inferx-$(echo "$HPX_INSTALL" | md5sum | cut -c1-8)   # one per HPX install
+OMP=${GGML_OPENMP:-ON}
+# One build directory per HPX install and OpenMP setting.
+B=$ENGINE_SRC/build-inferx-$(echo "$HPX_INSTALL" | md5sum | cut -c1-8)$([ "$OMP" = ON ] || echo -omp-off)
 OUT=experiments/03_llm_kv_cache/_runs/${SLURM_JOB_ID:-local}
 mkdir -p "$OUT"
 
 echo "=== identity: job=${SLURM_JOB_ID:-none} node=$(hostname) commit=$(git rev-parse --short HEAD) hpx_install=$HPX_INSTALL"
-echo "=== engine: src=$ENGINE_SRC head=$(git -C "$ENGINE_SRC" rev-parse HEAD 2>/dev/null) model=$MODEL"
+echo "=== engine: src=$ENGINE_SRC head=$(git -C "$ENGINE_SRC" rev-parse HEAD 2>/dev/null) model=$MODEL ggml_openmp=$OMP"
 [ "$(git -C "$ENGINE_SRC" rev-parse HEAD 2>/dev/null)" = "$ENGINE_COMMIT" ] \
   || { echo "ENGINE COMMIT MISMATCH: expected $ENGINE_COMMIT"; exit 10; }
 [ -f "$MODEL" ] || { echo "MODEL MISSING: $MODEL"; exit 10; }
 
-SMOKES="llama-hpx-engine-smoke llama-hpx-engine-idle-smoke llama-hpx-engine-stream-smoke
+ALL_SMOKES="llama-hpx-engine-smoke llama-hpx-engine-idle-smoke llama-hpx-engine-stream-smoke
 llama-hpx-engine-keepalive-smoke llama-hpx-engine-queued-cancel-smoke
 llama-hpx-engine-queued-cancel-engine-pool-smoke llama-hpx-engine-active-cancel-smoke
 llama-hpx-engine-stale-token-smoke llama-hpx-engine-handle-cancel-smoke
@@ -49,9 +53,10 @@ llama-hpx-engine-shutdown-queued-unadmittable-smoke llama-hpx-engine-cancel-free
 llama-hpx-engine-chunked-prefill-smoke llama-hpx-engine-cancel-mid-prefill-smoke
 llama-hpx-engine-concurrent-chunked-prefill-smoke llama-hpx-engine-w1c-policy-smoke
 llama-hpx-engine-sampling-stochastic-smoke llama-hpx-engine-sampling-independence-smoke"
+SMOKES=${SMOKES:-$ALL_SMOKES}
 
 cmake -S "$ENGINE_SRC" -B "$B" -G Ninja -DCMAKE_BUILD_TYPE=Release \
-  -DLLAMA_BUILD_HPX_CONTINUOUS_BATCH_GATE=ON -DLLAMA_CURL=OFF \
+  -DLLAMA_BUILD_HPX_CONTINUOUS_BATCH_GATE=ON -DLLAMA_CURL=OFF -DGGML_OPENMP="$OMP" \
   -DHPX_DIR="$HPX_INSTALL/lib64/cmake/HPX" -DCMAKE_PREFIX_PATH="$HPX_INSTALL" \
   || { echo "CONFIGURE FAILED"; exit 11; }
 # shellcheck disable=SC2086
@@ -62,7 +67,9 @@ echo "=== linked: $(ldd "$B/bin/llama-hpx-engine-smoke" | awk '$1 == "libhpx_cor
 pass=0; fail=0
 for s in $SMOKES; do
   t0=$(date +%s%N)
-  timeout "$TMO" "$B/bin/$s" --model "$MODEL" > "$OUT/$s.log" 2>&1
+  X=()
+  [ "$s" = llama-hpx-engine-w1c-policy-smoke ] && { mkdir -p "$OUT/w1c"; X=(--out-dir "$OUT/w1c"); }
+  timeout "$TMO" "$B/bin/$s" --model "$MODEL" "${X[@]}" > "$OUT/$s.log" 2>&1
   rc=$?
   ms=$(( ($(date +%s%N) - t0) / 1000000 ))
   if [ $rc -eq 0 ]; then
