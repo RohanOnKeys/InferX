@@ -81,7 +81,7 @@ Found in InferX:
 Stage 1 is done: [`docs/results/stage1.md`](docs/results/stage1.md). Stage 2, the stateful
 stencil, is done on one node and across three nodes, with its cost measured:
 [`docs/results/stage2.md`](docs/results/stage2.md). Stage 3, the LLM runtime with a resident KV
-cache, is next. The experiment plan, with the failure scenarios, probes,
+cache, is in progress: [`experiments/03_llm_kv_cache`](experiments/03_llm_kv_cache/README.md). The experiment plan, with the failure scenarios, probes,
 gates and exit criteria of each stage, is in [`docs/plan.md`](docs/plan.md).
 
 | Item | Value |
@@ -94,7 +94,7 @@ gates and exit criteria of each stage, is in [`docs/plan.md`](docs/plan.md).
 ```text
 experiments/01_stateful_component/  stage 1: one stateful component under supervision
 experiments/02_stateful_stencil/    stage 2: stateful 1D stencil with owner epochs, snapshots and recovery
-experiments/03_llm_kv_cache/        stage 3: LLM runtime with a resident KV cache (test plan)
+experiments/03_llm_kv_cache/        stage 3: LLM runtime with a resident KV cache (in progress)
 bench/setup/                        Rostam environment and HPX build
 bench/check_md_links.py             markdown link check, run in CI
 docs/plan.md                        experiment plan: codes, design, failure matrices, gates, stages
