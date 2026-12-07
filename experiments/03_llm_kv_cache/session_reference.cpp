@@ -76,7 +76,7 @@ struct run_output
     bool ok = false;
 };
 
-[[noreturn]] void die(std::string const& what)
+[[noreturn]] void fail(std::string const& what)
 {
     std::printf("ERROR %s\n", what.c_str());
     std::fflush(stdout);
@@ -91,7 +91,7 @@ options parse(int argc, char** argv)
     {
         std::string const a = argv[i];
         if (i + 1 >= argc)
-            die("missing value for " + a);
+            fail("missing value for " + a);
         std::string const v = argv[i + 1];
         if (a == "--model")
             o.model = v;
@@ -104,12 +104,12 @@ options parse(int argc, char** argv)
         else if (a == "--max-new")
             o.max_new = std::atoi(v.c_str());
         else
-            die("unknown option " + a);
+            fail("unknown option " + a);
     }
     if (o.model.empty() || o.sessions.empty() || o.runs < 2 || o.threads < 1 ||
         o.max_new < 1)
     {
-        die("usage: --model <gguf> --sessions <file> [--runs N>=2] "
+        fail("usage: --model <gguf> --sessions <file> [--runs N>=2] "
             "[--threads N] [--max-new N]");
     }
     return o;
@@ -120,7 +120,7 @@ std::vector<session> load_sessions(
 {
     std::ifstream in(path);
     if (!in)
-        die("cannot read " + path);
+        fail("cannot read " + path);
     std::vector<session> all;
     std::string line;
     while (std::getline(in, line))
@@ -129,7 +129,7 @@ std::vector<session> load_sessions(
             continue;
         auto const sp = line.find(' ');
         if (sp == std::string::npos)
-            die("bad line in " + path + ": " + line);
+            fail("bad line in " + path + ": " + line);
         std::string const name = line.substr(0, sp);
         auto it = std::find_if(all.begin(), all.end(),
             [&](session const& s) { return s.name == name; });
@@ -141,11 +141,11 @@ std::vector<session> load_sessions(
         it->turns.push_back(common_tokenize(vocab, text, first, false));
     }
     if (all.empty())
-        die("no sessions in " + path);
+        fail("no sessions in " + path);
     for (auto const& s : all)
     {
         if (s.turns.size() != all.front().turns.size())
-            die("session " + s.name + " has a different number of turns");
+            fail("session " + s.name + " has a different number of turns");
     }
     return all;
 }
@@ -188,7 +188,7 @@ std::vector<int> choose_cores(int worker_cpu, int n)
     cpu_set_t allowed;
     CPU_ZERO(&allowed);
     if (sched_getaffinity(0, sizeof(allowed), &allowed) != 0)
-        die("sched_getaffinity failed");
+        fail("sched_getaffinity failed");
 
     std::set<int> node;
     for (int i = 0;; ++i)
@@ -201,7 +201,7 @@ std::vector<int> choose_cores(int worker_cpu, int n)
             node = cpus;
     }
     if (node.empty())
-        die("no NUMA node found for cpu " + std::to_string(worker_cpu));
+        fail("no NUMA node found for cpu " + std::to_string(worker_cpu));
 
     std::vector<int> chosen;
     for (int c : node)
@@ -219,7 +219,7 @@ std::vector<int> choose_cores(int worker_cpu, int n)
         if (static_cast<int>(chosen.size()) == n)
             return chosen;
     }
-    die("not enough free cores for " + std::to_string(n) + " threads");
+    fail("not enough free cores for " + std::to_string(n) + " threads");
 }
 
 // Functions of llama.cpp's CPU backend, looked up the way llama.cpp's own
@@ -230,11 +230,11 @@ F* cpu_backend_function(char const* name)
     ggml_backend_dev_t const dev =
         ggml_backend_dev_by_type(GGML_BACKEND_DEVICE_TYPE_CPU);
     if (dev == nullptr)
-        die("no CPU backend");
+        fail("no CPU backend");
     void* const f = ggml_backend_reg_get_proc_address(
         ggml_backend_dev_backend_reg(dev), name);
     if (f == nullptr)
-        die(std::string(name) + " not found");
+        fail(std::string(name) + " not found");
     return reinterpret_cast<F*>(f);
 }
 
@@ -264,7 +264,7 @@ llama_context* make_context(
     p.n_threads_batch = threads;
     llama_context* ctx = llama_init_from_model(model, p);
     if (ctx == nullptr)
-        die("context creation failed");
+        fail("context creation failed");
     llama_attach_threadpool(ctx, pool, pool);
     return ctx;
 }
@@ -382,11 +382,11 @@ std::vector<float> logits_after(llama_model* model, ggml_threadpool* pool,
             llama_batch_get_one(
                 prefix.data(), static_cast<int32_t>(prefix.size()))) != 0)
     {
-        die("decode failed while computing a logit gap");
+        fail("decode failed while computing a logit gap");
     }
     float const* l = llama_get_logits_ith(ctx, -1);
     if (l == nullptr)
-        die("no logits while computing a logit gap");
+        fail("no logits while computing a logit gap");
     std::vector<float> out(
         l, l + llama_vocab_n_tokens(llama_model_get_vocab(model)));
     llama_free(ctx);
@@ -446,7 +446,7 @@ int run_all(options const& o)
         std::printf("%s%d", i ? "," : "", cpus[i]);
     std::printf("\n");
     if (hpx::get_num_worker_threads() != 1)
-        die("expected one HPX worker");
+        fail("expected one HPX worker");
 
     llama_log_set(
         [](ggml_log_level level, char const* text, void*) {
@@ -458,7 +458,7 @@ int run_all(options const& o)
     llama_model* model = llama_model_load_from_file(
         o.model.c_str(), llama_model_default_params());
     if (model == nullptr)
-        die("cannot load " + o.model);
+        fail("cannot load " + o.model);
     std::vector<session> const all =
         load_sessions(o.sessions, llama_model_get_vocab(model));
     ggml_threadpool* pool = make_pool(cpus);
@@ -515,7 +515,7 @@ int main(int argc, char** argv)
     hpx::init_params init;
     init.cfg = {"hpx.ignore_batch_env=1", "hpx.os_threads=1"};
     if (!hpx::start(nullptr, 0, nullptr, init))
-        die("hpx::start failed");
+        fail("hpx::start failed");
 
     int rc = 1;
     try
@@ -524,7 +524,7 @@ int main(int argc, char** argv)
     }
     catch (std::exception const& e)
     {
-        die(e.what());
+        fail(e.what());
     }
     hpx::post([] { hpx::finalize(); });
     hpx::stop();
