@@ -25,8 +25,8 @@ Codes used in this document (full list: [plan, codes](../../docs/plan.md#codes))
 | G5 | every fence comes from HPX state or an HPX dispatch error, never from the harness |
 | H8 to H11 | stage 3 hypotheses, [plan section 4](../../docs/plan.md#4-hypotheses) |
 
-**Status:** step 1 (C1) in progress: the fork builds, and the slow decoding behind the first
-failures is explained ([below](#c1-so-far)). Design: [plan section 9](../../docs/plan.md#9-stage-3-llm-runtime-with-a-resident-kv-cache).
+**Status:** step 1 (C1) is accepted as a base to build on, with two of the fork's tests open
+([C1 results](#c1-results)). Step 2 (C2) is written, not yet run. Design: [plan section 9](../../docs/plan.md#9-stage-3-llm-runtime-with-a-resident-kv-cache).
 HPX: master `161df7fc6`. Engine: `llama-hpx-engine` from
 [byekrang/llama.cpp](https://github.com/byekrang/llama.cpp), branch `hpx-run-level-analyzer`, at a
 pinned commit, built on Rostam and not copied here.
@@ -62,7 +62,7 @@ curl -L -o /work/rohan/models/tinyllama-1.1b-chat-v1.0.Q4_K_M.gguf https://huggi
 MODEL=/work/rohan/models/tinyllama-1.1b-chat-v1.0.Q4_K_M.gguf sbatch experiments/03_llm_kv_cache/c1.sbatch
 ```
 
-### C1 so far
+### C1 results
 
 | Job | Setup | Result |
 | --- | --- | --- |
@@ -70,6 +70,19 @@ MODEL=/work/rohan/models/tinyllama-1.1b-chat-v1.0.Q4_K_M.gguf sbatch experiments
 | 230747 | SmolLM2, OpenMP off, the 4 segfaulting tests and `w1c-policy` | the same 4 time out, then segfault; `w1c-policy` lacked `--B` |
 | 230834 | SmolLM2, `HPX_COMMANDLINE_OPTIONS=--hpx:bind=none`, the basic test and the same 4 | basic test 137.6 s (138.9 s in 228719); the same 4 fail |
 | 230835 | SmolLM2, one-off job: core list of every thread, then compute threads on separate cores | basic test passes within 3.0 s; none of the 4 reports a late result or segfaults: 1 passes, 3 fail on the recorded hash (1 of them then hangs until the 60 s limit) |
+| 230842 | TinyLlama, compute threads on separate cores, all 27 tests (30 runs, 200 s limit each) | 25 of 30 runs pass, among them the 4 that segfaulted |
+
+In job 230842 every greedy hash check that completed matches the value the fork recorded on macOS.
+Two tests stay open:
+
+- **`w1c-policy`** (4 runs) reached the 200 s limit. Most cases shown in its logs completed
+  correctly; one waited longer than the test's own 60 s limit.
+- **`sampling-independence`** expects a fixed hash for random sampling with seed 42 while a second
+  request runs. Alone, seed 42 gives that hash; next to the second request it did not. The cause is
+  not established. The fork documents that batch shape can change floating-point results. InferX
+  uses greedy sampling, and C2 compares sessions run alone with sessions run together.
+
+What the runs showed about threads:
 
 - **Cause of the slow decoding:** HPX pins each worker to one core. The thread llama.cpp created
   from the worker inherited that core (both on core 18 in job 230835), so its two compute threads
@@ -82,6 +95,26 @@ MODEL=/work/rohan/models/tinyllama-1.1b-chat-v1.0.Q4_K_M.gguf sbatch experiments
 - **Workaround in `c1.sbatch`:** `OMP_PLACES=cores OMP_PROC_BIND=spread`. It also confines the HPX
   I/O and timer threads to core 0, so it is for these tests only; the InferX engine needs its own
   thread placement.
+
+## Step 2 (C2): stable reference
+
+`session_reference.cpp` plays the sessions of `sessions.txt` (four sessions, three turns each) on
+one engine, greedy, with at most 64 new tokens per turn. Every run uses a fresh engine, and every
+turn after the first must find its session's KV cache resident.
+
+| Mode | What | Counts for |
+| --- | --- | --- |
+| alone | one session at a time; the first run is the reference | C2: every run equals the reference |
+| together | all sessions at once, with start offsets that change from run to run | recorded: how many sessions differ from the reference, and the logit gap at each first difference |
+
+The program sets its own threads: one HPX worker, and llama.cpp's other compute threads on separate
+cores of the same NUMA node. It needs no environment variables.
+
+```bash
+. bench/setup/rostam_env.sh
+sbatch experiments/03_llm_kv_cache/c2.sbatch            # smoke run, 2 runs per mode
+RUNS=30 sbatch experiments/03_llm_kv_cache/c2.sbatch    # full run
+```
 
 ## Question
 

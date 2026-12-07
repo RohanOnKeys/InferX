@@ -601,6 +601,11 @@ run, as in stages 1 and 2.
 | 7 | Failure matrix on the measured models | Gemma at two sizes | one node | G1 to G5, 30 trials each |
 | 8 | Failure matrix across three nodes | Gemma, the smaller size | three nodes | G1 to G5, 30 trials each |
 
+Step 1 is accepted with two of the fork's tests open, neither on the greedy path InferX uses
+([C1 results](../experiments/03_llm_kv_cache/README.md#c1-results)). Step 2 also runs the sessions
+together and records how often that changes a token, because a recovered session shares its batch
+with other sessions than before the failure.
+
 C3 checks the premise of R2 (restored state continues exactly) and C4 the premise of the near-tie
 rule for R1, before any failure depends on them. A C3 failure stops the stage until it is
 understood; a C4 divergence rate is a result in itself.

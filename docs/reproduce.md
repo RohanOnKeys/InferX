@@ -25,7 +25,7 @@ Source `bench/setup/rostam_env.sh` in the shell before `sbatch`; Slurm passes th
 | [`stage2.md`](results/stage2.md) | three nodes, smoke | `sbatch experiments/02_stateful_stencil/stage2_nodes.sbatch` | 227427 (`43463dd`), 227565 (`1c15cfd`) |
 | [`stage2.md`](results/stage2.md) | three nodes, 30 trials per scenario | `TRIALS=30 sbatch --time=03:00:00 experiments/02_stateful_stencil/stage2_nodes.sbatch` | 227702 (`1c15cfd`) |
 | [`stage2.md`](results/stage2.md) | cost runs H6, H7 | `TRIALS=30 sbatch experiments/02_stateful_stencil/stage2_cost.sbatch`, then `bash experiments/02_stateful_stencil/cost_summary.sh stage2_cost_<job>.out` | 228216 smoke, 228217 (`df67659`) |
-| [stage 3 README](../experiments/03_llm_kv_cache/README.md#c1-so-far) | step 1 (C1), engine build and smoke tests | `sbatch experiments/03_llm_kv_cache/c1.sbatch`; options in the script header | 228719 (`0480f33`), 230747 and 230834 (`c64de7b`); 230835 was a one-off job, not in the repository |
+| [stage 3 README](../experiments/03_llm_kv_cache/README.md#c1-results) | step 1 (C1), engine build and smoke tests | `sbatch experiments/03_llm_kv_cache/c1.sbatch`; options in the script header | 228719 (`0480f33`), 230747 and 230834 (`c64de7b`), 230842 with TinyLlama (`f945f35`); 230835 was a one-off job, not in the repository |
 | [`stage1.md`](results/stage1.md), [`stage2.md`](results/stage2.md) | tables from a job log | `bash experiments/01_stateful_component/summarize.sh stage1_<job>.out` | |
 
 Job 225622 predates the probe timing fix (PR #6); its results are valid, its probe times are not.

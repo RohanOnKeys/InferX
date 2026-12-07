@@ -1,0 +1,14 @@
+# Stage 3 workload: <session> <user message>, one line per turn, in order.
+# Every session has the same number of turns.
+river Describe how a river changes from its source in the mountains to the sea.
+river Which part of that journey carries the most sediment, and why?
+river Write two sentences about how people use the lower part of the river.
+bread Explain the steps for baking a simple loaf of bread at home.
+bread What happens to the dough while it rises?
+bread How can I tell that the loaf is done without cutting it?
+train Tell a short story about a night train that arrives one hour early.
+train What did the station master do when the train came in?
+train End the story with a conversation between two passengers.
+stars Why do stars appear to twinkle when seen from the ground?
+stars Do planets twinkle in the same way?
+stars How would the night sky look from the surface of the Moon?
