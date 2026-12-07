@@ -592,7 +592,7 @@ run, as in stages 1 and 2.
 
 | Step | What | Model | Where | Passes when |
 | --- | --- | --- | --- | --- |
-| 1 | C1: build the fork and run its engine smoke tests | SmolLM2 | one node | C1 |
+| 1 | C1: build the fork and run its engine smoke tests | SmolLM2; TinyLlama for the hash checks | one node | C1 |
 | 2 | C2: stable reference | SmolLM2 | one node | C2, 30 runs |
 | 3 | C3 and C4: snapshot round trip and recompute baseline, after adding the export and import hooks | SmolLM2 | one node | C3 exact in 30 of 30; C4 rate recorded |
 | 4 | C5: engines on separate localities, the coordinator's token path, F0 | SmolLM2 | one node | C5, 30 runs |

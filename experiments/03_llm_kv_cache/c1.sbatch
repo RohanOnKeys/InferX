@@ -18,6 +18,11 @@
 # Optional: ENGINE_SRC, ENGINE_COMMIT, MODEL, SMOKE_TIMEOUT_S (default 600),
 # GGML_OPENMP (default ON; OFF uses ggml's own thread pool, as on the fork's
 # macOS development builds), SMOKES (space-separated subset of the tests).
+#
+# HPX pins each worker to one core, and a thread llama.cpp creates from a
+# worker inherits that core, so both compute threads share it and decoding
+# takes about 11 s per token. OMP_PLACES and OMP_PROC_BIND put them on
+# separate cores; they act on the OpenMP build only (GGML_OPENMP=ON).
 
 cd "${SLURM_SUBMIT_DIR:-$PWD}"
 . bench/setup/rostam_env.sh   # before set -u: Lmod is not -u safe
@@ -65,19 +70,26 @@ cmake --build "$B" -j"$(nproc)" --target llama-hpx-engine $SMOKES \
 echo "=== linked: $(ldd "$B/bin/llama-hpx-engine-smoke" | awk '$1 == "libhpx_core.so" {print $3; exit}')"
 
 pass=0; fail=0
-for s in $SMOKES; do
+run_smoke() {   # run_smoke <label> <test> [extra arguments]
+  local label=$1 s=$2 t0 rc ms; shift 2
   t0=$(date +%s%N)
-  X=()
-  [ "$s" = llama-hpx-engine-w1c-policy-smoke ] && { mkdir -p "$OUT/w1c"; X=(--out-dir "$OUT/w1c"); }
-  timeout "$TMO" "$B/bin/$s" --model "$MODEL" "${X[@]}" > "$OUT/$s.log" 2>&1
+  OMP_PLACES=cores OMP_PROC_BIND=spread     timeout "$TMO" "$B/bin/$s" --model "$MODEL" "$@" > "$OUT/$label.log" 2>&1
   rc=$?
   ms=$(( ($(date +%s%N) - t0) / 1000000 ))
   if [ $rc -eq 0 ]; then
-    pass=$((pass + 1)); echo "SMOKE $s rc=0 ms=$ms"
+    pass=$((pass + 1)); echo "SMOKE $label rc=0 ms=$ms"
   else
-    fail=$((fail + 1)); echo "SMOKE $s rc=$rc ms=$ms"
-    tail -n 5 "$OUT/$s.log" | sed 's/^/    /'
+    fail=$((fail + 1)); echo "SMOKE $label rc=$rc ms=$ms"
+    tail -n 5 "$OUT/$label.log" | sed 's/^/    /'
+  fi
+}
+for s in $SMOKES; do
+  if [ "$s" = llama-hpx-engine-w1c-policy-smoke ]; then
+    mkdir -p "$OUT/w1c"
+    for b in 0 32 64 128; do run_smoke "$s-B$b" "$s" --B "$b" --out-dir "$OUT/w1c"; done
+  else
+    run_smoke "$s" "$s"
   fi
 done
-echo "=== smokes: pass=$pass fail=$fail of $((pass + fail))"
+echo "=== smokes: pass=$pass fail=$fail of $((pass + fail)) runs"
 echo "=== done"

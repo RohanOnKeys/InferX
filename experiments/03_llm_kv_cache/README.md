@@ -25,7 +25,8 @@ Codes used in this document (full list: [plan, codes](../../docs/plan.md#codes))
 | G5 | every fence comes from HPX state or an HPX dispatch error, never from the harness |
 | H8 to H11 | stage 3 hypotheses, [plan section 4](../../docs/plan.md#4-hypotheses) |
 
-**Status:** test plan written; step 1 job (`c1.sbatch`) ready, not yet run. Design: [plan section 9](../../docs/plan.md#9-stage-3-llm-runtime-with-a-resident-kv-cache).
+**Status:** step 1 (C1) in progress: the fork builds, and the slow decoding behind the first
+failures is explained ([below](#c1-so-far)). Design: [plan section 9](../../docs/plan.md#9-stage-3-llm-runtime-with-a-resident-kv-cache).
 HPX: master `161df7fc6`. Engine: `llama-hpx-engine` from
 [byekrang/llama.cpp](https://github.com/byekrang/llama.cpp), branch `hpx-run-level-analyzer`, at a
 pinned commit, built on Rostam and not copied here.
@@ -50,7 +51,37 @@ sbatch experiments/03_llm_kv_cache/c1.sbatch
 
 `c1.sbatch` builds the fork's `llama-hpx-engine` and its engine smoke tests against `HPX_INSTALL`
 and runs each smoke test with `--model`; each prints `SMOKE <name> rc=<code> ms=<time>`, and the
-job ends with the pass and fail counts.
+job ends with the pass and fail counts. `w1c-policy` runs once per prefill budget (0, 32, 64, 128),
+so the 27 tests make 30 runs.
+
+Several tests compare a token hash recorded with TinyLlama 1.1B Chat, so they can only pass with
+that model. The full C1 run uses it, for these tests only:
+
+```bash
+curl -L -o /work/rohan/models/tinyllama-1.1b-chat-v1.0.Q4_K_M.gguf https://huggingface.co/TheBloke/TinyLlama-1.1B-Chat-v1.0-GGUF/resolve/main/tinyllama-1.1b-chat-v1.0.Q4_K_M.gguf
+MODEL=/work/rohan/models/tinyllama-1.1b-chat-v1.0.Q4_K_M.gguf sbatch experiments/03_llm_kv_cache/c1.sbatch
+```
+
+### C1 so far
+
+| Job | Setup | Result |
+| --- | --- | --- |
+| 228719 | SmolLM2, OpenMP on, all 27 tests | fork builds; 15 pass, 7 fail on the recorded hash, 4 segfault, 1 lacked arguments |
+| 230747 | SmolLM2, OpenMP off, the 4 segfaulting tests and `w1c-policy` | the same 4 time out, then segfault; `w1c-policy` lacked `--B` |
+| 230834 | SmolLM2, `HPX_COMMANDLINE_OPTIONS=--hpx:bind=none`, the basic test and the same 4 | basic test 137.6 s (138.9 s in 228719); the same 4 fail |
+| 230835 | SmolLM2, one-off job: core list of every thread, then compute threads on separate cores | basic test passes within 3.0 s; none of the 4 reports a late result or segfaults: 1 passes, 3 fail on the recorded hash (1 of them then hangs until the 60 s limit) |
+
+- **Cause of the slow decoding:** HPX pins each worker to one core. The thread llama.cpp created
+  from the worker inherited that core (both on core 18 in job 230835), so its two compute threads
+  shared it. The tests then timed out.
+- **The segfaults** appeared only after a timeout. The likely cause, inferred from the test sources,
+  is that the tests free the llama.cpp context while the engine is still decoding.
+- **`--hpx:bind=none`**, passed through the variable, left every worker pinned to one core.
+- **Thread count:** the tests ask for one HPX worker. Under Slurm, HPX started one per core (40),
+  because the batch environment overrides `hpx.os_threads`.
+- **Workaround in `c1.sbatch`:** `OMP_PLACES=cores OMP_PROC_BIND=spread`. It also confines the HPX
+  I/O and timer threads to core 0, so it is for these tests only; the InferX engine needs its own
+  thread placement.
 
 ## Question
 
@@ -65,7 +96,7 @@ Each step starts only when the one before it passes; every full run follows a 2-
 
 | Step | What | Model | Where | Passes when |
 | --- | --- | --- | --- | --- |
-| 1 | C1: build the fork and run its engine smoke tests | SmolLM2 | one node | C1 |
+| 1 | C1: build the fork and run its engine smoke tests | SmolLM2; TinyLlama for the hash checks | one node | C1 |
 | 2 | C2: stable reference | SmolLM2 | one node | C2, 30 runs |
 | 3 | C3 and C4, after adding the export and import hooks | SmolLM2 | one node | C3 exact in 30 of 30; C4 rate recorded |
 | 4 | C5: engines on separate localities, F0 | SmolLM2 | one node | C5, 30 runs |
