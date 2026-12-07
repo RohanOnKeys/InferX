@@ -26,7 +26,8 @@ Codes used in this document (full list: [plan, codes](../../docs/plan.md#codes))
 | H8 to H11 | stage 3 hypotheses, [plan section 4](../../docs/plan.md#4-hypotheses) |
 
 **Status:** step 1 (C1) is accepted as a base to build on, with two of the fork's tests open
-([C1 results](#c1-results)). Step 2 (C2) is written, not yet run. Design: [plan section 9](../../docs/plan.md#9-stage-3-llm-runtime-with-a-resident-kv-cache).
+([C1 results](#c1-results)). Step 2 (C2) passes in 30 of 30 runs ([C2 results](#c2-results)).
+Step 3 (C3 and C4) is next. Design: [plan section 9](../../docs/plan.md#9-stage-3-llm-runtime-with-a-resident-kv-cache).
 HPX: master `161df7fc6`. Engine: `llama-hpx-engine` from
 [byekrang/llama.cpp](https://github.com/byekrang/llama.cpp), branch `hpx-run-level-analyzer`, at a
 pinned commit, built on Rostam and not copied here.
@@ -115,6 +116,20 @@ cores of the same NUMA node. It needs no environment variables.
 sbatch experiments/03_llm_kv_cache/c2.sbatch            # smoke run, 2 runs per mode
 RUNS=30 sbatch experiments/03_llm_kv_cache/c2.sbatch    # full run
 ```
+
+### C2 results
+
+SmolLM2-360M (q8_0), 8 compute threads, one HPX worker, one `medusa` node.
+
+| Job | Runs per mode | Alone, equal to the reference | Together, equal to the reference | Sessions that differ, together |
+| --- | --- | --- | --- | --- |
+| 230857 (smoke) | 2 | 2 of 2 | 2 of 2 | 0 of 8 |
+| 230858 | 30 | 30 of 30 | 30 of 30 | 0 of 120 |
+
+- **C2 passes.** In every run, each of the 8 follow-up turns found its session's KV cache resident.
+- **Sharing the batch changed no token** for these sessions and this model. A longer workload or
+  another model can still contain a near-tie, so the rule in plan section 9.5 stays.
+- **Speed (smoke run):** about 66 tokens per second alone and 114 together.
 
 ## Question
 

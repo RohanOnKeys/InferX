@@ -604,7 +604,8 @@ run, as in stages 1 and 2.
 Step 1 is accepted with two of the fork's tests open, neither on the greedy path InferX uses
 ([C1 results](../experiments/03_llm_kv_cache/README.md#c1-results)). Step 2 also runs the sessions
 together and records how often that changes a token, because a recovered session shares its batch
-with other sessions than before the failure.
+with other sessions than before the failure. Step 2 passes: 30 of 30 runs identical alone, and 30 of
+30 together ([C2 results](../experiments/03_llm_kv_cache/README.md#c2-results)).
 
 C3 checks the premise of R2 (restored state continues exactly) and C4 the premise of the near-tie
 rule for R1, before any failure depends on them. A C3 failure stops the stage until it is
