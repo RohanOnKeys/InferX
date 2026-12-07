@@ -511,9 +511,10 @@ int main(int argc, char** argv)
     options const o = parse(argc, argv);
 
     // Under Slurm, HPX takes the thread count from the batch environment and
-    // ignores hpx.os_threads unless told not to.
+    // ignores hpx.os_threads unless told not to. "!=" sets an entry that HPX's
+    // default configuration does not list.
     hpx::init_params init;
-    init.cfg = {"hpx.ignore_batch_env=1", "hpx.os_threads=1"};
+    init.cfg = {"hpx.ignore_batch_env!=1", "hpx.os_threads=1"};
     if (!hpx::start(nullptr, 0, nullptr, init))
         fail("hpx::start failed");
 
