@@ -611,7 +611,10 @@ with other sessions than before the failure. Step 2 passes: 30 of 30 runs identi
 
 Step 3 moves the snapshot between two processes through files; C5 moves it between HPX localities.
 C3 passes on sessions resumed at a turn boundary. Sessions resumed in the middle of a turn prefill
-tokens that the reference decoded one by one, so their match rate is recorded, not gated.
+tokens that the reference decoded one by one, so their match rate is recorded, not gated. C3 passes:
+240 of 240 at a boundary, and 240 of 240 in the middle of a turn. Recompute differs in 9 of 16
+distinct cases, so C4 stays open until more sessions are tested and a near-tie has a numeric limit
+([C3 and C4 results](../experiments/03_llm_kv_cache/README.md#c3-and-c4-results)).
 
 C3 checks the premise of R2 (restored state continues exactly) and C4 the premise of the near-tie
 rule for R1, before any failure depends on them. A C3 failure stops the stage until it is
