@@ -27,7 +27,8 @@ Codes used in this document (full list: [plan, codes](../../docs/plan.md#codes))
 
 **Status:** step 1 (C1) is accepted as a base to build on, with two of the fork's tests open
 ([C1 results](#c1-results)). Step 2 (C2) passes in 30 of 30 runs ([C2 results](#c2-results)).
-Step 3 (C3 and C4) is written, not yet run. Design: [plan section 9](../../docs/plan.md#9-stage-3-llm-runtime-with-a-resident-kv-cache).
+Step 3: C3 passes in 30 of 30 runs, C4 is measured and stays open
+([C3 and C4 results](#c3-and-c4-results)). Step 4 (C5) is next. Design: [plan section 9](../../docs/plan.md#9-stage-3-llm-runtime-with-a-resident-kv-cache).
 HPX: master `161df7fc6`. Engine: `llama-hpx-engine` from
 [byekrang/llama.cpp](https://github.com/byekrang/llama.cpp), branch `hpx-run-level-analyzer`, at a
 pinned commit, built on Rostam and not copied here.
@@ -165,6 +166,34 @@ Then, from the repository root:
 sbatch experiments/03_llm_kv_cache/c3.sbatch            # smoke run, 2 runs
 RUNS=30 sbatch experiments/03_llm_kv_cache/c3.sbatch    # full run
 ```
+
+### C3 and C4 results
+
+Job 231250, 30 runs (smoke run: 231249, 2 runs). SmolLM2-360M (q8_0), 8 compute threads, one
+`medusa` node. Each run resumes four sessions from two cuts, so each row holds 8 distinct cases
+repeated 30 times. Sizes and times are medians.
+
+| Method | Resume point | Equal to the reference | Session tokens | Tokens prefilled | First new token |
+| --- | --- | --- | --- | --- | --- |
+| Snapshot (R2) | turn boundary | 240 of 240 | 144 | 20 | 69.6 ms |
+| Snapshot (R2) | middle of a turn | 240 of 240 | 174 | 51 | 131.9 ms |
+| Recompute (R1) | turn boundary | 120 of 240 (4 of 8 cases) | 144 | 144 | 355.4 ms |
+| Recompute (R1) | middle of a turn | 90 of 240 (3 of 8 cases) | 174 | 174 | 416.7 ms |
+
+- **C3 passes.** Every session continued from a snapshot equals the uninterrupted run, at a turn
+  boundary and in the middle of a turn. All 60 processes ended cleanly and all 30 donors produced
+  the same tokens.
+- **Snapshots are cheap here:** 5.04 MB, 1.80 ms to export, about 1 ms to import.
+- **C4 stays open.** Recompute differs from the reference in 9 of the 16 cases, and the same 9 differ
+  in every run. The repeats show that the differences are deterministic; they do not add cases, so
+  16 cases are too few for a rate.
+- **The gap at the first difference** is 0.004 to 0.164 in logits for 8 of the 9 cases. In the ninth,
+  one run ended the turn. The plan has no numeric limit for a near-tie, so these are not classified.
+- **Likely cause, not proven:** the reference builds its KV cache in steps and recompute builds it in
+  one prefill, which rounds differently. The history given to recompute is not the cause: the
+  snapshot runs use the same one and match.
+- **The times** start when the spare begins the resume. They leave out failure detection and moving
+  the snapshot between processes.
 
 ## Question
 

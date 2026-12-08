@@ -27,6 +27,7 @@ Source `bench/setup/rostam_env.sh` in the shell before `sbatch`; Slurm passes th
 | [`stage2.md`](results/stage2.md) | cost runs H6, H7 | `TRIALS=30 sbatch experiments/02_stateful_stencil/stage2_cost.sbatch`, then `bash experiments/02_stateful_stencil/cost_summary.sh stage2_cost_<job>.out` | 228216 smoke, 228217 (`df67659`) |
 | [stage 3 README](../experiments/03_llm_kv_cache/README.md#c1-results) | step 1 (C1), engine build and smoke tests | `sbatch experiments/03_llm_kv_cache/c1.sbatch`; options in the script header | 228719 (`0480f33`), 230747 and 230834 (`c64de7b`), 230842 with TinyLlama (`f945f35`); 230835 was a one-off job, not in the repository |
 | [stage 3 README](../experiments/03_llm_kv_cache/README.md#c2-results) | step 2 (C2), stable reference | `RUNS=30 sbatch experiments/03_llm_kv_cache/c2.sbatch` (smoke: without `RUNS`) | 230857 smoke, 230858 (`e0a4db6`) |
+| [stage 3 README](../experiments/03_llm_kv_cache/README.md#c3-and-c4-results) | step 3 (C3, C4), session handover | `RUNS=30 sbatch experiments/03_llm_kv_cache/c3.sbatch` (smoke: without `RUNS`); engine commit `d8593207` | 231249 smoke, 231250 (`503741f`) |
 | [`stage1.md`](results/stage1.md), [`stage2.md`](results/stage2.md) | tables from a job log | `bash experiments/01_stateful_component/summarize.sh stage1_<job>.out` | |
 
 Job 225622 predates the probe timing fix (PR #6); its results are valid, its probe times are not.
