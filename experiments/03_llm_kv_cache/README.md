@@ -29,7 +29,7 @@ Codes used in this document (full list: [plan, codes](../../docs/plan.md#codes))
 ([C1 results](#c1-results)). Step 2 (C2) passes in 30 of 30 runs ([C2 results](#c2-results)).
 Step 3: C3 passes in 30 of 30 runs, C4 is measured and stays open
 ([C3 and C4 results](#c3-and-c4-results)). Step 4 (C5) passes in 30 of 30 runs of every case
-([C5 results](#c5-results)). Step 5, the failure matrix, is next. Design:
+([C5 results](#c5-results)). Step 5, the failure matrix, is written, not yet run. Design:
 [plan section 9](../../docs/plan.md#9-stage-3-llm-runtime-with-a-resident-kv-cache).
 HPX: master `161df7fc6`. Engine: `llama-hpx-engine` from
 [byekrang/llama.cpp](https://github.com/byekrang/llama.cpp), branch `hpx-run-level-analyzer`, at a
@@ -190,7 +190,8 @@ repeated 30 times. Sizes and times are medians.
   in every run. The repeats show that the differences are deterministic; they do not add cases, so
   16 cases are too few for a rate.
 - **The gap at the first difference** is 0.004 to 0.164 in logits for 8 of the 9 cases. In the ninth,
-  one run ended the turn. The plan has no numeric limit for a near-tie, so these are not classified.
+  one run ended the turn. The plan had no numeric limit for a near-tie
+  at that time, so these are not classified.
 - **Likely cause, not proven:** the reference builds its KV cache in steps and recompute builds it in
   one prefill, which rounds differently. The history given to recompute is not the cause: the
   snapshot runs use the same one and match.
@@ -226,7 +227,7 @@ sbatch experiments/03_llm_kv_cache/c5.sbatch            # smoke run, 2 runs per 
 RUNS=30 sbatch experiments/03_llm_kv_cache/c5.sbatch    # full run
 ```
 
-`run_c5.sh` runs one case once and `place_cores.py` gives every process its own cores. The processes
+`run_cluster.sh` runs one case once and `place_cores.py` gives every process its own cores. The processes
 set their own core lists because HPX pins its workers to the first cores of the node in every
 process.
 
@@ -258,6 +259,51 @@ sessions. Sizes and times are medians.
   `hpx::get_num_worker_threads()` counts the workers of all connected localities. The program uses
   `hpx::get_os_thread_count()` instead.
 
+## Step 5: the failure matrix
+
+The same six processes as in step 4, now with failures. A case is a failure and a recovery method,
+for example `F2_R1`. The sessions start their second turn together, and the failure hits in that
+turn:
+
+| Failure | What the runner does |
+| --- | --- |
+| F0 | nothing |
+| F1 | SIGKILL engine 0 while every session waits to start the second turn |
+| F2 | SIGKILL engine 0 in the middle of the second turn |
+| F3 | SIGSTOP engine 0 in the middle of the second turn, SIGCONT once the coordinator has seen the fence |
+| F4 | SIGSTOP engine 0 in the middle of the second turn, SIGCONT after 200 ms |
+| F6 | SIGKILL engine 0 while it stalls in a snapshot, exported but not yet sent |
+| F7 | SIGKILL engines 0 and 1 in the middle of the second turn |
+
+- **Methods:** with R1 no snapshots are taken, and the spare prefills the whole session. With R2 every
+  turn but the last is snapshotted to the spare that would take over, and that spare imports the
+  last snapshot and prefills the tokens after it. F6 needs snapshots, so it runs with R2 only. That
+  makes 13 cases.
+- **The point in the turn changes from run to run:** 5 to 34 tokens of the first session, or half of
+  its turn if that is less. Repeating one point would repeat one case, as in C4.
+- **Detection:** the coordinator learns of a failure only from HPX, through admission or the error of
+  a call. It then raises the session's owner epoch, which refuses the old owner's tokens, and
+  continues the session on the spare. The runner writes the time of the failure to a file, and the
+  coordinator reads it at the end to compute the times.
+- **After a difference** from the reference the session goes on with its own tokens, so only its
+  first difference counts. `logit_gap.cpp` computes the logit gap there after the last run.
+
+A run passes a gate when:
+
+| Gate | Check |
+| --- | --- |
+| G1 | every session equals the reference, or was recovered by recompute and first differs at a near-tie (gap of at most 0.5 logits, [plan section 9.5](../../docs/plan.md#95-recovery)); every other difference fails it |
+| G2 | no token arrives at the wrong index |
+| G3 | no token of the old owner is delivered after the move; in F3 the resumed engine must also have sent at least one, which is refused |
+| G4a | every session finishes; every call has a 60 s limit |
+| G5 | exactly the sessions of the killed or frozen engines are recovered, none before the failure, and none in F0 and F4 |
+
+```bash
+. bench/setup/rostam_env.sh
+sbatch experiments/03_llm_kv_cache/step5.sbatch            # smoke run, 2 runs per case
+RUNS=30 sbatch experiments/03_llm_kv_cache/step5.sbatch    # full run
+```
+
 ## Question
 
 When the locality that holds a session's KV cache dies or freezes, can a spare engine take the
@@ -275,7 +321,7 @@ Each step starts only when the one before it passes; every full run follows a 2-
 | 2 | C2: stable reference | SmolLM2 | one node | C2, 30 runs |
 | 3 | C3 and C4, after adding the export and import hooks | SmolLM2 | one node | C3 exact in 30 of 30; C4 rate recorded |
 | 4 | C5: engines on separate localities, F0 | SmolLM2 | one node | C5, 30 runs |
-| 5 | Failure matrix: F0 to F4, F6, F7, each with R1 and R2 | SmolLM2 | one node | G1 to G5, 30 trials each |
+| 5 | Failure matrix: F0 to F4 and F7 with R1 and R2, F6 with R2 | SmolLM2 | one node | G1 to G5, 30 trials each |
 | 6 | Crossover and cost: session length swept; tokens per second with and without snapshots | SmolLM2, then Gemma at two sizes | one node | H10, H11 measured |
 | 7 | Failure matrix on the measured models | Gemma at two sizes | one node | G1 to G5, 30 trials each |
 | 8 | Failure matrix across three nodes | Gemma, the smaller size | three nodes | G1 to G5, 30 trials each |

@@ -550,6 +550,11 @@ One engine per locality, so losing a locality loses exactly that engine's sessio
   reuse). G1 therefore reports exact matches and, for each divergence, the logit margin at the
   first differing token; a divergence at a near-tie is reported apart from a recovery error. R2
   restores the saved state, so its tokens are expected to match exactly.
+- **Near-tie:** the two tokens are at most 0.5 logits apart after one prefill of everything before
+  them; if one run ended the turn, its likeliest end-of-generation token is compared. The limit was
+  set before step 5 ran. The gaps known then, from C4, were 0.004 to 0.164 in 8 of 9 cases; the ninth
+  ended the turn and was not measured. Only a session recovered by recompute may differ at a
+  near-tie; any other difference fails G1.
 
 ### 9.6 Gates (stage 3)
 
@@ -562,9 +567,9 @@ One engine per locality, so losing a locality loses exactly that engine's sessio
 
 ### 9.7 Matrix
 
-F0 to F4, F6 and F7, each with R1 and with R2: 30 trials after a 2-trial smoke run, on one node,
-then on three nodes. "Host" is an engine locality: F1 kills an engine between turns with sessions
-resident, F2 during generation, F3 freezes it until fenced, F6 kills it while it exports a snapshot,
+F0 to F4 and F7, each with R1 and with R2, and F6 with R2 only, because R1 takes no snapshots: 30
+trials after a 2-trial smoke run, on one node, then on three nodes. "Host" is an engine locality: F1
+kills an engine between turns with sessions resident, F2 during generation, F3 freezes it until fenced, F6 kills it while it exports a snapshot,
 F7 kills two engines at once.
 
 ### 9.8 Models
@@ -600,7 +605,7 @@ run, as in stages 1 and 2.
 | 2 | C2: stable reference | SmolLM2 | one node | C2, 30 runs |
 | 3 | C3 and C4: snapshot round trip and recompute baseline, after adding the export and import hooks | SmolLM2 | one node | C3 exact in 30 of 30; C4 rate recorded |
 | 4 | C5: engines on separate localities, the coordinator's token path, F0 | SmolLM2 | one node | C5, 30 runs |
-| 5 | Failure matrix (9.7): F0 to F4, F6, F7, each with R1 and R2 | SmolLM2 | one node | G1 to G5, 30 trials each (H8, H9) |
+| 5 | Failure matrix (9.7): F0 to F4 and F7 with R1 and R2, F6 with R2 | SmolLM2 | one node | G1 to G5, 30 trials each (H8, H9) |
 | 6 | Crossover and cost: session length swept, R1 against R2; tokens per second with and without snapshots | SmolLM2, then Gemma at two sizes | one node | H10, H11 measured |
 | 7 | Failure matrix on the measured models | Gemma at two sizes | one node | G1 to G5, 30 trials each |
 | 8 | Failure matrix across three nodes | Gemma, the smaller size | three nodes | G1 to G5, 30 trials each |
@@ -615,7 +620,7 @@ Step 3 moves the snapshot between two processes through files; C5 moves it betwe
 C3 passes on sessions resumed at a turn boundary. Sessions resumed in the middle of a turn prefill
 tokens that the reference decoded one by one, so their match rate is recorded, not gated. C3 passes:
 240 of 240 at a boundary, and 240 of 240 in the middle of a turn. Recompute differs in 9 of 16
-distinct cases, so C4 stays open until more sessions are tested and a near-tie has a numeric limit
+distinct cases, so C4 stays open until more sessions are tested against the near-tie limit in 9.5
 ([C3 and C4 results](../experiments/03_llm_kv_cache/README.md#c3-and-c4-results)).
 
 Step 4 runs without failures in three cases: sessions stay on their engine, sessions stay and every
@@ -624,6 +629,10 @@ sessions exercise the path that recovery uses. Afterwards the old owners are ask
 under the old owner epoch, and none of their tokens may reach the client. C5 passes: 30 of 30 runs in
 every case, and 120 of 120 old owners refused
 ([C5 results](../experiments/03_llm_kv_cache/README.md#c5-results)).
+
+Step 5 injects every failure in the second turn, at a point that changes from run to run, so that the
+trials are not copies of one case
+([step 5](../experiments/03_llm_kv_cache/README.md#step-5-the-failure-matrix)).
 
 C3 checks the premise of R2 (restored state continues exactly) and C4 the premise of the near-tie
 rule for R1, before any failure depends on them. A C3 failure stops the stage until it is
