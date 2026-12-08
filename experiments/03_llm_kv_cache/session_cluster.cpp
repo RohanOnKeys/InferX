@@ -41,6 +41,7 @@
 #include <hpx/modules/supervision.hpp>
 #include <hpx/mutex.hpp>
 #include <hpx/runtime_local/get_locality_id.hpp>
+#include <hpx/runtime_local/get_os_thread_count.hpp>
 #include <hpx/serialization.hpp>
 
 #include <hpx/supervision_dispatch.hpp>
@@ -821,7 +822,8 @@ int main(int argc, char** argv)
 
     // llama.cpp is set up here, on the main thread, because HPX tasks have
     // small stacks.
-    std::size_t const workers = hpx::get_num_worker_threads();
+    // Not get_num_worker_threads(), which counts every connected locality.
+    std::size_t const workers = hpx::get_os_thread_count();
     if (is_engine)
     {
         if (cpus.size() <= workers)
