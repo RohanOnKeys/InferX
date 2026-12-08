@@ -73,7 +73,7 @@ Stage 3 foundation checks, run before any failure is injected (section 9.11):
 | --- | --- | --- |
 | C1 | Base builds | The fork at the pinned commit builds against HPX `161df7fc6` and its engine smoke tests pass on Rostam |
 | C2 | Stable reference | The same sessions run twice on one engine give identical tokens |
-| C3 | Snapshot round trip | A session exported mid-session and imported into a fresh engine on another locality continues with the same tokens as the uninterrupted run |
+| C3 | Snapshot round trip | A session exported mid-session and imported into a fresh engine in another process continues with the same tokens as the uninterrupted run |
 | C4 | Recompute baseline | A session re-prefilled whole on a fresh engine continues with the reference tokens, or diverges only at a near-tie; the rate is recorded |
 | C5 | Token path | With engines on separate localities and no failure, the coordinator delivers every session's tokens once, in order, equal to the reference |
 
@@ -502,8 +502,10 @@ it has no failed engine, no second locality and no way to save or restore a slot
 InferX links `llama-hpx-engine` at a pinned commit, built on Rostam next to InferX; none of the
 fork's code is copied into this repository. Stage 3 needs two hooks in the engine, export and import
 of one session slot's KV state through llama.cpp's per-sequence state functions
-(`llama_state_seq_get_data`, `llama_state_seq_set_data`); they go to the fork as pull requests, and
-their behaviour at the pinned commit is checked before the harness depends on it.
+(`llama_state_seq_get_data`, `llama_state_seq_set_data`). They are `export_session` and
+`import_session` on branch `inferx-session-state` of
+[RohanOnKeys/llama.cpp](https://github.com/RohanOnKeys/llama.cpp), which starts at the pinned commit.
+C3 checks them before the harness depends on them.
 
 ### 9.2 Processes
 
@@ -606,6 +608,10 @@ Step 1 is accepted with two of the fork's tests open, neither on the greedy path
 together and records how often that changes a token, because a recovered session shares its batch
 with other sessions than before the failure. Step 2 passes: 30 of 30 runs identical alone, and 30 of
 30 together ([C2 results](../experiments/03_llm_kv_cache/README.md#c2-results)).
+
+Step 3 moves the snapshot between two processes through files; C5 moves it between HPX localities.
+C3 passes on sessions resumed at a turn boundary. Sessions resumed in the middle of a turn prefill
+tokens that the reference decoded one by one, so their match rate is recorded, not gated.
 
 C3 checks the premise of R2 (restored state continues exactly) and C4 the premise of the near-tie
 rule for R1, before any failure depends on them. A C3 failure stops the stage until it is

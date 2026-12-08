@@ -6,7 +6,7 @@ Codes used in this document (full list: [plan, codes](../../docs/plan.md#codes))
 | --- | --- |
 | C1 | base builds: the fork at the pinned commit builds against HPX `161df7fc6` and its engine smoke tests pass |
 | C2 | stable reference: the same sessions run twice on one engine give identical tokens |
-| C3 | snapshot round trip: a session exported mid-session and imported into a fresh engine on another locality continues with the same tokens |
+| C3 | snapshot round trip: a session exported mid-session and imported into a fresh engine in another process continues with the same tokens |
 | C4 | recompute baseline: a session re-prefilled whole on a fresh engine continues with the reference tokens, or diverges only at a near-tie |
 | C5 | token path: with engines on separate localities and no failure, every session's tokens are delivered once, in order, equal to the reference |
 | R1 | recompute: the spare engine prefills the whole session, then continues decoding |
@@ -27,7 +27,7 @@ Codes used in this document (full list: [plan, codes](../../docs/plan.md#codes))
 
 **Status:** step 1 (C1) is accepted as a base to build on, with two of the fork's tests open
 ([C1 results](#c1-results)). Step 2 (C2) passes in 30 of 30 runs ([C2 results](#c2-results)).
-Step 3 (C3 and C4) is next. Design: [plan section 9](../../docs/plan.md#9-stage-3-llm-runtime-with-a-resident-kv-cache).
+Step 3 (C3 and C4) is written, not yet run. Design: [plan section 9](../../docs/plan.md#9-stage-3-llm-runtime-with-a-resident-kv-cache).
 HPX: master `161df7fc6`. Engine: `llama-hpx-engine` from
 [byekrang/llama.cpp](https://github.com/byekrang/llama.cpp), branch `hpx-run-level-analyzer`, at a
 pinned commit, built on Rostam and not copied here.
@@ -130,6 +130,41 @@ SmolLM2-360M (q8_0), 8 compute threads, one HPX worker, one `medusa` node.
 - **Sharing the batch changed no token** for these sessions and this model. A longer workload or
   another model can still contain a near-tie, so the rule in plan section 9.5 stays.
 - **Speed (smoke run):** about 66 tokens per second alone and 114 together.
+
+## Step 3 (C3 and C4): hand a session over
+
+`session_handover.cpp` runs as two processes, one after the other. The donor plays every session and
+exports its tokens and KV state after each turn but the last. The spare starts with a fresh engine,
+continues every session from each exported turn, and compares the rest with the donor's tokens.
+
+| | Resume at a turn boundary | Resume in the middle of a turn |
+| --- | --- | --- |
+| **Snapshot (R2):** import the KV state, prefill what comes after it | C3: must match in every run | match rate recorded |
+| **Recompute (R1):** prefill the whole session | C4: match rate recorded | C4: match rate recorded |
+
+A session that differs is printed with its first differing token and the logit gap there. The job
+also records snapshot size, export and import time, and the time from the start of the resume to the
+first new token.
+
+The engine needs `export_session` and `import_session`: branch `inferx-session-state` of
+[RohanOnKeys/llama.cpp](https://github.com/RohanOnKeys/llama.cpp), commit `d8593207`, one commit on
+top of the pinned one. It has its own checkout, so steps 1 and 2 keep theirs. Once, on the login
+node:
+
+```bash
+cd /work/rohan/src/llama-hpx
+git remote add rohan https://github.com/RohanOnKeys/llama.cpp.git
+git fetch rohan inferx-session-state
+git worktree add --detach /work/rohan/src/llama-hpx-inferx d85932075cf6b3e256236dd1c69f72899088aed0
+```
+
+Then, from the repository root:
+
+```bash
+. bench/setup/rostam_env.sh
+sbatch experiments/03_llm_kv_cache/c3.sbatch            # smoke run, 2 runs
+RUNS=30 sbatch experiments/03_llm_kv_cache/c3.sbatch    # full run
+```
 
 ## Question
 
