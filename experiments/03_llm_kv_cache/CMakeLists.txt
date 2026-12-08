@@ -4,7 +4,7 @@
 #   cmake -S experiments/03_llm_kv_cache -B <build dir> -G Ninja \
 #     -DCMAKE_BUILD_TYPE=Release -DCMAKE_PREFIX_PATH=<hpx-install> \
 #     -DENGINE_SRC=<fork checkout>
-#   cmake --build <build dir> --target session_reference
+#   cmake --build <build dir> --target session_reference   # or session_handover
 cmake_minimum_required(VERSION 3.19)
 project(inferx_stage3 C CXX)
 
@@ -22,6 +22,10 @@ set(LLAMA_BUILD_COMMON ON CACHE BOOL "" FORCE)
 add_subdirectory(${ENGINE_SRC} llama EXCLUDE_FROM_ALL)
 add_subdirectory(${ENGINE_SRC}/tools/hpx-continuous-batch-gate engine EXCLUDE_FROM_ALL)
 
-add_executable(session_reference session_reference.cpp)
-target_link_libraries(session_reference PRIVATE llama-hpx-engine)
-target_compile_features(session_reference PRIVATE cxx_std_20)
+# session_handover needs an engine with export_session and import_session
+# (branch inferx-session-state of RohanOnKeys/llama.cpp); build by target.
+foreach(program session_reference session_handover)
+  add_executable(${program} ${program}.cpp)
+  target_link_libraries(${program} PRIVATE llama-hpx-engine)
+  target_compile_features(${program} PRIVATE cxx_std_20)
+endforeach()
