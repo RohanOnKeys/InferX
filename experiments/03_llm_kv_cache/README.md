@@ -28,7 +28,7 @@ Codes used in this document (full list: [plan, codes](../../docs/plan.md#codes))
 **Status:** step 1 (C1) is accepted as a base to build on, with two of the fork's tests open
 ([C1 results](#c1-results)). Step 2 (C2) passes in 30 of 30 runs ([C2 results](#c2-results)).
 Step 3: C3 passes in 30 of 30 runs, C4 is measured and stays open
-([C3 and C4 results](#c3-and-c4-results)). Step 4 (C5) is next. Design: [plan section 9](../../docs/plan.md#9-stage-3-llm-runtime-with-a-resident-kv-cache).
+([C3 and C4 results](#c3-and-c4-results)). Step 4 (C5) is written, not yet run. Design: [plan section 9](../../docs/plan.md#9-stage-3-llm-runtime-with-a-resident-kv-cache).
 HPX: master `161df7fc6`. Engine: `llama-hpx-engine` from
 [byekrang/llama.cpp](https://github.com/byekrang/llama.cpp), branch `hpx-run-level-analyzer`, at a
 pinned commit, built on Rostam and not copied here.
@@ -194,6 +194,39 @@ repeated 30 times. Sizes and times are medians.
   snapshot runs use the same one and match.
 - **The times** start when the spare begins the resume. They leave out failure detection and moving
   the snapshot between processes.
+
+## Step 4 (C5): engines on separate localities
+
+`session_cluster.cpp` starts six HPX processes on one node, each on its own cores: a work-free root,
+two engines, two spares and the coordinator. The coordinator plays the four sessions at the same
+time, two on each engine. An engine sends every token to the coordinator with its session, owner
+epoch and index. The coordinator delivers it only if the epoch is current and the index is the next
+one; anything else is dropped and counted.
+
+| Case | What |
+| --- | --- |
+| stay | every session stays on its engine; no snapshots |
+| snapshot | after every turn but the last, the engine sends the session's KV state to a spare over HPX |
+| move | as snapshot; after the first turn every session moves to the spare that stores it, under a new owner epoch; at the end the old owners run a turn under the old epoch |
+
+No process is killed in this step. C5 passes when, in every run of every case:
+
+- every session's tokens equal the uninterrupted run on one engine, delivered once and in order;
+- no token is dropped, no engine is fenced, and every follow-up turn finds its KV cache, also after
+  a move;
+- in the move case, every old owner is refused and none of its tokens is delivered.
+
+It uses the engine checkout of step 3:
+
+```bash
+. bench/setup/rostam_env.sh
+sbatch experiments/03_llm_kv_cache/c5.sbatch            # smoke run, 2 runs per case
+RUNS=30 sbatch experiments/03_llm_kv_cache/c5.sbatch    # full run
+```
+
+`run_c5.sh` runs one case once and `place_cores.py` gives every process its own cores. The processes
+set their own core lists because HPX pins its workers to the first cores of the node in every
+process.
 
 ## Question
 
