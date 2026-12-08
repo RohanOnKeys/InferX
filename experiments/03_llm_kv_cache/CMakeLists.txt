@@ -22,10 +22,17 @@ set(LLAMA_BUILD_COMMON ON CACHE BOOL "" FORCE)
 add_subdirectory(${ENGINE_SRC} llama EXCLUDE_FROM_ALL)
 add_subdirectory(${ENGINE_SRC}/tools/hpx-continuous-batch-gate engine EXCLUDE_FROM_ALL)
 
-# session_handover needs an engine with export_session and import_session
-# (branch inferx-session-state of RohanOnKeys/llama.cpp); build by target.
-foreach(program session_reference session_handover)
+# session_handover and session_cluster need an engine with export_session and
+# import_session (branch inferx-session-state of RohanOnKeys/llama.cpp); build
+# by target.
+foreach(program session_reference session_handover session_cluster)
   add_executable(${program} ${program}.cpp)
   target_link_libraries(${program} PRIVATE llama-hpx-engine)
   target_compile_features(${program} PRIVATE cxx_std_20)
 endforeach()
+
+if(NOT TARGET HPX::supervision_dispatch_component)
+  message(FATAL_ERROR "HPX must be built with HPX_WITH_SUPERVISION=ON")
+endif()
+target_link_libraries(session_cluster
+  PRIVATE HPX::supervision_dispatch_component)

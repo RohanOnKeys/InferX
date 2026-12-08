@@ -1,10 +1,9 @@
 // Shared by the stage 3 programs: the session fixtures, llama.cpp setup and
 // thread placement.
 //
-// Threads: HPX runs one worker, which HPX pins to one core. The engine task
-// computes on that worker; llama.cpp's other compute threads get one core each
-// on the same NUMA node through an explicit thread pool, because by default
-// they inherit the worker's core.
+// Threads: HPX pins each worker to one core. The engine task computes on a
+// worker; llama.cpp's other compute threads get one core each through an
+// explicit thread pool, because by default they inherit the worker's core.
 
 #pragma once
 
@@ -180,13 +179,15 @@ F* cpu_backend_function(char const* name)
     return reinterpret_cast<F*>(f);
 }
 
-inline ggml_threadpool* make_pool(std::vector<int> const& cpus)
+// The thread that calls llama_decode is compute thread 0; the pool starts the
+// other threads - 1, each on its own core of cpus. llama.cpp pins the calling
+// thread to the next core of the list, wrapping around.
+inline ggml_threadpool* make_pool(std::vector<int> const& cpus, int threads)
 {
     auto* const pool_new =
         cpu_backend_function<decltype(ggml_threadpool_new)>(
             "ggml_threadpool_new");
-    ggml_threadpool_params p =
-        ggml_threadpool_params_default(static_cast<int>(cpus.size()));
+    ggml_threadpool_params p = ggml_threadpool_params_default(threads);
     for (int c : cpus)
         p.cpumask[c] = true;
     p.strict_cpu = true;    // one core per thread
@@ -213,22 +214,10 @@ struct lab
     }
 };
 
-// Call after HPX has started: the pool avoids the HPX worker's core.
-inline lab open_lab(
-    std::string const& model, std::string const& sessions, int threads)
+// Load the model and the sessions, and start the thread pool on pool_cpus.
+inline lab load_lab(std::string const& model, std::string const& sessions,
+    int threads, std::vector<int> const& pool_cpus)
 {
-    int const worker_cpu = hpx::async([] { return sched_getcpu(); }).get();
-    std::vector<int> const cpus = choose_cores(worker_cpu, threads);
-    std::printf("=== threads: hpx_workers=%zu worker_cpu=%d compute_threads=%d "
-                "pool_cpus=",
-        static_cast<std::size_t>(hpx::get_num_worker_threads()), worker_cpu,
-        threads);
-    for (std::size_t i = 0; i != cpus.size(); ++i)
-        std::printf("%s%d", i ? "," : "", cpus[i]);
-    std::printf("\n");
-    if (hpx::get_num_worker_threads() != 1)
-        fail("expected one HPX worker");
-
     llama_log_set(
         [](ggml_log_level level, char const* text, void*) {
             if (level == GGML_LOG_LEVEL_ERROR)
@@ -244,8 +233,28 @@ inline lab open_lab(
     if (l.model == nullptr)
         fail("cannot load " + model);
     l.sessions = load_sessions(sessions, l.vocab());
-    l.pool = make_pool(cpus);
+    l.pool = make_pool(pool_cpus, threads);
     return l;
+}
+
+// For programs with one HPX worker. Call after HPX has started: the pool
+// avoids the HPX worker's core.
+inline lab open_lab(
+    std::string const& model, std::string const& sessions, int threads)
+{
+    int const worker_cpu = hpx::async([] { return sched_getcpu(); }).get();
+    std::vector<int> const cpus = choose_cores(worker_cpu, threads);
+    std::printf("=== threads: hpx_workers=%zu worker_cpu=%d compute_threads=%d "
+                "pool_cpus=",
+        static_cast<std::size_t>(hpx::get_num_worker_threads()), worker_cpu,
+        threads);
+    for (std::size_t i = 0; i != cpus.size(); ++i)
+        std::printf("%s%d", i ? "," : "", cpus[i]);
+    std::printf("\n");
+    if (hpx::get_num_worker_threads() != 1)
+        fail("expected one HPX worker");
+
+    return load_lab(model, sessions, threads, cpus);
 }
 
 inline void close_lab(lab& l)
@@ -284,6 +293,54 @@ inline engine_options session_engine_options(lab const& l, llama_context* ctx)
     o.lib.initial_idle_slots = n;
     o.lib.keep_alive = true;
     return o;
+}
+
+// The tokens of the uninterrupted run, in <dir>/reference.txt. One line per
+// turn: <session> <turn> <count> <token>...
+inline void write_reference(std::string const& dir,
+    std::vector<session> const& sessions,
+    std::vector<std::vector<tokens>> const& generated)
+{
+    std::ofstream out(dir + "/reference.txt");
+    for (std::size_t s = 0; s != sessions.size(); ++s)
+    {
+        for (std::size_t t = 0; t != generated[s].size(); ++t)
+        {
+            out << sessions[s].name << ' ' << t << ' ' << generated[s][t].size();
+            for (llama_token k : generated[s][t])
+                out << ' ' << k;
+            out << '\n';
+        }
+    }
+    out.close();
+    if (!out)
+        fail("cannot write the reference");
+}
+
+inline std::vector<std::vector<tokens>> read_reference(
+    std::string const& dir, std::vector<session> const& sessions)
+{
+    std::ifstream in(dir + "/reference.txt");
+    std::vector<std::vector<tokens>> generated(sessions.size());
+    for (std::size_t s = 0; s != sessions.size(); ++s)
+    {
+        for (std::size_t t = 0; t != sessions[s].turns.size(); ++t)
+        {
+            std::string name;
+            std::size_t turn = 0;
+            std::size_t count = 0;
+            in >> name >> turn >> count;
+            if (!in || name != sessions[s].name || turn != t)
+                fail("the reference does not match the sessions");
+            tokens g(count);
+            for (llama_token& k : g)
+                in >> k;
+            if (!in)
+                fail("the reference is incomplete");
+            generated[s].push_back(std::move(g));
+        }
+    }
+    return generated;
 }
 
 // Logits after prefix, computed in one prefill on a fresh context.

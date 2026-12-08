@@ -541,7 +541,8 @@ One engine per locality, so losing a locality loses exactly that engine's sessio
   request and continues decoding. Nothing is saved while the session runs.
 - **R2, snapshot:** the owning engine exports the session's KV state at the end of each turn, and
   the coordinator has it stored on another engine, not on itself (stage 2: snapshots through one
-  coordinator are expensive). The spare imports the latest snapshot, prefills the tokens accepted
+  coordinator are expensive). That engine is the spare that would take the session over, so the
+  snapshot is already there when its owner fails. The spare imports the latest snapshot, prefills the tokens accepted
   after it, and continues.
 - R1 changes the batch shape: one long prefill in place of step-by-step decoding. The fork measured
   that such a change can flip a greedy near-tie (one of 40 requests in its same-session prefix
@@ -615,6 +616,11 @@ tokens that the reference decoded one by one, so their match rate is recorded, n
 240 of 240 at a boundary, and 240 of 240 in the middle of a turn. Recompute differs in 9 of 16
 distinct cases, so C4 stays open until more sessions are tested and a near-tie has a numeric limit
 ([C3 and C4 results](../experiments/03_llm_kv_cache/README.md#c3-and-c4-results)).
+
+Step 4 runs without failures in three cases: sessions stay on their engine, sessions stay and every
+turn is snapshotted to a spare, and every session moves to its spare after the first turn. The moved
+sessions exercise the path that recovery uses. Afterwards the old owners are asked to run a turn
+under the old owner epoch, and none of their tokens may reach the client.
 
 C3 checks the premise of R2 (restored state continues exactly) and C4 the premise of the near-tie
 rule for R1, before any failure depends on them. A C3 failure stops the stage until it is

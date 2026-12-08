@@ -135,52 +135,6 @@ session_snapshot read_snapshot(std::string const& path, std::string const& name)
     return snap;
 }
 
-// One line per turn: <session> <turn> <count> <token>...
-void write_reference(options const& o, std::vector<session> const& sessions,
-    std::vector<std::vector<tokens>> const& generated)
-{
-    std::ofstream out(o.dir + "/reference.txt");
-    for (std::size_t s = 0; s != sessions.size(); ++s)
-    {
-        for (std::size_t t = 0; t != generated[s].size(); ++t)
-        {
-            out << sessions[s].name << ' ' << t << ' ' << generated[s][t].size();
-            for (llama_token k : generated[s][t])
-                out << ' ' << k;
-            out << '\n';
-        }
-    }
-    out.close();
-    if (!out)
-        fail("cannot write the reference");
-}
-
-std::vector<std::vector<tokens>> read_reference(
-    options const& o, std::vector<session> const& sessions)
-{
-    std::ifstream in(o.dir + "/reference.txt");
-    std::vector<std::vector<tokens>> generated(sessions.size());
-    for (std::size_t s = 0; s != sessions.size(); ++s)
-    {
-        for (std::size_t t = 0; t != sessions[s].turns.size(); ++t)
-        {
-            std::string name;
-            std::size_t turn = 0;
-            std::size_t count = 0;
-            in >> name >> turn >> count;
-            if (!in || name != sessions[s].name || turn != t)
-                fail("the reference does not match the sessions");
-            tokens g(count);
-            for (llama_token& k : g)
-                in >> k;
-            if (!in)
-                fail("the reference is incomplete");
-            generated[s].push_back(std::move(g));
-        }
-    }
-    return generated;
-}
-
 ///////////////////////////////////////////////////////////////////////////////
 
 request_result ask(engine& eng, std::string const& name, int request_id,
@@ -256,7 +210,7 @@ int run_donor(lab const& l, options const& o)
         ok = finish(eng, done) && ok;
     }
     llama_free(ctx);
-    write_reference(o, l.sessions, generated);
+    write_reference(o.dir, l.sessions, generated);
     std::printf("DONOR run=%d ok=%d\n", o.run, ok ? 1 : 0);
     return ok ? 0 : 1;
 }
@@ -384,7 +338,7 @@ bool run_case(lab const& l, options const& o,
 
 int run_spare(lab const& l, options const& o)
 {
-    std::vector<std::vector<tokens>> const ref = read_reference(o, l.sessions);
+    std::vector<std::vector<tokens>> const ref = read_reference(o.dir, l.sessions);
     bool ok = true;
     for (std::size_t cut = 0; cut + 1 != l.sessions[0].turns.size(); ++cut)
     {
