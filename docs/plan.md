@@ -90,8 +90,9 @@ in that InferX stage.
 
 Status: stage 1 done ([`results/stage1.md`](results/stage1.md)); stage 2 done on one node and
 across three nodes ([`results/stage2.md`](results/stage2.md)), including its cost runs (H6, H7);
-stage 3, the LLM runtime with a resident KV cache, planned in section 9. This plan is the single source of truth for scope; findings from each
-stage are folded back into it.
+stage 3, the LLM runtime with a resident KV cache, in progress: steps 1 to 4 of section 9.11 are run,
+with C4 open. This plan is the single source of truth for scope; findings from each stage are folded
+back into it.
 
 ---
 
@@ -620,7 +621,9 @@ distinct cases, so C4 stays open until more sessions are tested and a near-tie h
 Step 4 runs without failures in three cases: sessions stay on their engine, sessions stay and every
 turn is snapshotted to a spare, and every session moves to its spare after the first turn. The moved
 sessions exercise the path that recovery uses. Afterwards the old owners are asked to run a turn
-under the old owner epoch, and none of their tokens may reach the client.
+under the old owner epoch, and none of their tokens may reach the client. C5 passes: 30 of 30 runs in
+every case, and 120 of 120 old owners refused
+([C5 results](../experiments/03_llm_kv_cache/README.md#c5-results)).
 
 C3 checks the premise of R2 (restored state continues exactly) and C4 the premise of the near-tie
 rule for R1, before any failure depends on them. A C3 failure stops the stage until it is
