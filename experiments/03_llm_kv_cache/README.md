@@ -28,7 +28,9 @@ Codes used in this document (full list: [plan, codes](../../docs/plan.md#codes))
 **Status:** step 1 (C1) is accepted as a base to build on, with two of the fork's tests open
 ([C1 results](#c1-results)). Step 2 (C2) passes in 30 of 30 runs ([C2 results](#c2-results)).
 Step 3: C3 passes in 30 of 30 runs, C4 is measured and stays open
-([C3 and C4 results](#c3-and-c4-results)). Step 4 (C5) is written, not yet run. Design: [plan section 9](../../docs/plan.md#9-stage-3-llm-runtime-with-a-resident-kv-cache).
+([C3 and C4 results](#c3-and-c4-results)). Step 4 (C5) passes in 30 of 30 runs of every case
+([C5 results](#c5-results)). Step 5, the failure matrix, is next. Design:
+[plan section 9](../../docs/plan.md#9-stage-3-llm-runtime-with-a-resident-kv-cache).
 HPX: master `161df7fc6`. Engine: `llama-hpx-engine` from
 [byekrang/llama.cpp](https://github.com/byekrang/llama.cpp), branch `hpx-run-level-analyzer`, at a
 pinned commit, built on Rostam and not copied here.
@@ -227,6 +229,34 @@ RUNS=30 sbatch experiments/03_llm_kv_cache/c5.sbatch    # full run
 `run_c5.sh` runs one case once and `place_cores.py` gives every process its own cores. The processes
 set their own core lists because HPX pins its workers to the first cores of the node in every
 process.
+
+### C5 results
+
+Job 231269, 30 runs per case (smoke run: 231268, 2 runs per case). SmolLM2-360M (q8_0), one `medusa`
+node; every engine and spare has 3 HPX workers and 6 compute threads. Each run plays the same four
+sessions. Sizes and times are medians.
+
+| Case | Runs that pass | Sessions equal to the reference | Tokens delivered | Old owner refused | Tokens per second |
+| --- | --- | --- | --- | --- | --- |
+| stay | 30 of 30 | 120 of 120 | 22320 of 22320 | not tested | 139.8 |
+| snapshot | 30 of 30 | 120 of 120 | 22320 of 22320 | not tested | 139.4 |
+| move | 30 of 30 | 120 of 120 | 22320 of 22320 | 120 of 120 | 169.4 |
+
+- **C5 passes.** Every token was delivered once and in order, no engine was fenced, and every
+  follow-up turn found its KV cache, also after a move.
+- **Old owners are refused.** After a move, no token of the old owner reached the client. The old
+  owners were alive and not fenced here, so the owner epoch alone stopped them.
+- **Snapshots over HPX** (480): 5.04 MB, 6.83 ms to export and 4.55 ms until the spare confirmed. The
+  export was 1.80 ms in step 3. There the engine was idle; here it also serves another session, and
+  the likely reason is that an export waits for the current decode step.
+- **Taking a session over** (120 moves) took 2.08 ms, of which 1.28 ms is the import. The snapshot is
+  already on the spare. The time leaves out failure detection, which does not happen in this step,
+  and the first new token.
+- **The move case is faster** than the other two. The cause is not established. The cost of
+  snapshots (H11) is measured in step 6, not here.
+- **First attempt:** job 231262 failed at startup in all 6 runs, because
+  `hpx::get_num_worker_threads()` counts the workers of all connected localities. The program uses
+  `hpx::get_os_thread_count()` instead.
 
 ## Question
 
