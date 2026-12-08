@@ -1,14 +1,16 @@
 #!/bin/bash
-# Run one C5 case once on this host and append its output to LOG.
+# Run one case of session_cluster once on this host and append its output to
+# LOG.
 #
-#   run_c5.sh BIN OUTDIR CASE RUN LOG
+#   run_cluster.sh BIN OUTDIR CASE RUN LOG
 #
+# CASE: stay, snapshot or move (step 4), or <failure>_<method> (step 5).
 # Environment: MODEL, SESSIONS, REF (directory with reference.txt); optional
 # ENGINES (2), SPARES (2), HPX_THREADS (3 per process), COMPUTE (6 compute
-# threads per engine, one of them an HPX worker).
+# threads per engine, one of them an HPX worker), STOP_MS (200, F4).
 #
 # Starts root, engines, spares and the coordinator, each on its own cores;
-# waits for the coordinator; ends the rest. Every wait is bounded. Follows
+# injects the failure of the case; waits for the coordinator; ends the rest. Every wait is bounded. Follows
 # experiments/02_stateful_stencil/run_stage2.sh.
 
 set -u
@@ -69,7 +71,7 @@ start_ready() {   # start_ready <name> <ready file> <start arguments>
 
 finish() {   # finish <exit>
   {
-    grep -hE '^(===|TURN|SAVE|MOVE|CASE)' "$D"/*.log
+    grep -hE '^(===|TURN|SAVE|MOVE|CASE|RECOVER|TRIAL)' "$D"/*.log
     grep -HE '^(DIFF|PROBLEM|ERROR)|hpx::|what\(\)|terminate' "$D"/*.log | sed "s#^$OUT/#LOGLINE #" | cut -c1-400
     echo "RESULT case=$CASE run=$RUN exit=$1"
   } >> "$LOG"
@@ -79,11 +81,37 @@ finish() {   # finish <exit>
   exit
 }
 
+# The coordinator says with a marker when the failure is due. The time goes to
+# fault.ns just before the signal; the coordinator only measures with it.
+marker() {
+  for _ in $(seq 24000); do
+    [ -f "$D/$1" ] && return 0
+    kill -0 "$COORD" 2>/dev/null || return 1
+    sleep 0.005
+  done
+  return 1
+}
+signal() { local sig=$1; shift; date +%s%N > "$D/fault.ns"; kill "-$sig" "$@"; }
+
+inject() {
+  case $CASE in
+    F1_*) marker idle && { signal KILL "${EP[0]}"; touch "$D/go.on"; } ;;
+    F2_*) marker mid.turn && signal KILL "${EP[0]}" ;;
+    F3_*) marker mid.turn && { signal STOP "${EP[0]}"; marker fenced; kill -CONT "${EP[0]}"; } ;;
+    F4_*) marker mid.turn && { signal STOP "${EP[0]}"
+            sleep "$(awk "BEGIN{print ${STOP_MS:-200}/1000}")"; kill -CONT "${EP[0]}"; } ;;
+    F6_*) marker snapshotting && signal KILL "${EP[0]}" ;;
+    F7_*) marker mid.turn && signal KILL "${EP[0]}" "${EP[1]}" ;;
+  esac
+}
+
 start_ready root "$D/root.ready" root 0 "${CPUS[$((ENGINES + SPARES + 1))]}" \
   --hpx:expect-connecting-localities || finish root_not_ready
+EP=()   # process ids of the engines
 for i in $(seq 0 $((ENGINES - 1))); do
   start_ready "engine$i" "$D/engine$i.ready" engine "$i" "${CPUS[$i]}" \
     || finish "engine${i}_not_ready"
+  EP+=("$LAST")
 done
 for j in $(seq 0 $((SPARES - 1))); do
   start_ready "spare$j" "$D/spare$j.ready" spare "$j" "${CPUS[$((ENGINES + j))]}" \
@@ -91,6 +119,7 @@ for j in $(seq 0 $((SPARES - 1))); do
 done
 start coord coord 0 "${CPUS[$((ENGINES + SPARES))]}"
 COORD=$LAST
+inject
 for _ in $(seq "${COORD_TIMEOUT_S:-300}"); do
   for _ in 1 2 3 4 5; do kill -0 $COORD 2>/dev/null || break 2; sleep 0.2; done
 done

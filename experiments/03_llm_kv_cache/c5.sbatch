@@ -14,7 +14,7 @@
 #   sbatch experiments/03_llm_kv_cache/c5.sbatch
 # Optional: RUNS (default 2, the smoke run; full run 30), CASES (default
 # "stay snapshot move"), MODEL, ENGINE_SRC, ENGINE_COMMIT, and the process
-# layout in run_c5.sh (ENGINES, SPARES, HPX_THREADS, COMPUTE).
+# layout in run_cluster.sh (ENGINES, SPARES, HPX_THREADS, COMPUTE).
 
 cd "${SLURM_SUBMIT_DIR:-$PWD}"
 . bench/setup/rostam_env.sh   # before set -u: Lmod is not -u safe
@@ -58,7 +58,7 @@ rm -f "$REF"/*.kv
 
 for ((r = 0; r < N; r++)); do
   for c in $CASES; do
-    bash $E/run_c5.sh "$PWD/$B/session_cluster" "$OUT" "$c" "$r" "$LOG"
+    bash $E/run_cluster.sh "$PWD/$B/session_cluster" "$OUT" "$c" "$r" "$LOG"
     echo "=== $(tail -n 1 "$LOG")"
   done
 done

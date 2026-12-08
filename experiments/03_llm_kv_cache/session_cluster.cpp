@@ -1,7 +1,8 @@
-// Stage 3, step 4 (C5): engines on separate HPX localities, with a coordinator
-// that delivers every session's tokens to the client once and in order.
+// Stage 3, steps 4 and 5: engines on separate HPX localities, with a
+// coordinator that delivers every session's tokens to the client once and in
+// order, also when an engine is killed or frozen.
 //
-// One binary with four roles, started by run_c5.sh:
+// One binary with four roles, started by run_cluster.sh:
 //
 //   root    work-free locality 0
 //   engine  one llama-hpx engine; holds the sessions the coordinator gives it
@@ -15,7 +16,7 @@
 // comes from the current owner epoch and has the next index; anything else is
 // dropped and counted. An owner whose token is refused cancels the request.
 //
-// Cases, all without a failure:
+// Cases of step 4 (C5), all without a failure:
 //
 //   stay      every session stays on its engine, no snapshots
 //   snapshot  after every turn but the last, the engine sends the session's KV
@@ -25,11 +26,20 @@
 //             old owners are asked to run a turn under the old epoch: none of
 //             their tokens may be delivered.
 //
+// Cases of step 5: <failure>_<method>, for example F2_R1. Failures: F0 none,
+// F1 engine 0 killed between turns, F2 killed during a turn, F3 frozen until
+// it is fenced and then resumed, F4 frozen for a moment, F6 killed while it
+// takes a snapshot, F7 engines 0 and 1 killed during a turn. Methods: R1
+// recompute, the spare prefills the whole session; R2 snapshot, it imports the
+// last snapshot and prefills what comes after. The runner injects the failure
+// in the second turn. The coordinator learns of it only from HPX: admission,
+// or the error of a call.
+//
 // The reference is the uninterrupted run written by session_handover --role
 // donor. Process setup and supervision follow experiments/02_stateful_stencil.
 //
 // Options: --r-role root|engine|spare|coord, --r-index N, --r-dir DIR,
-// --r-case stay|snapshot|move, --r-run N, --r-engines N, --r-spares N,
+// --r-case stay|snapshot|move|F<n>_R<m>, --r-run N, --r-engines N, --r-spares N,
 // --r-cpus LIST (cores of this process: first one per HPX worker, the rest for
 // llama.cpp), --r-model GGUF, --r-sessions FILE, --r-ref DIR, --r-max-new N.
 
@@ -75,8 +85,28 @@ namespace {
     int n_spares = 2;
     int max_new = 64;
 
+    // Step 5: the case is <failure>_<method>. Empty in step 4.
+    std::string failure, method;
+    std::size_t const fault_turn = 1;    // the failure hits the second turn
+
     // Engine and spare: the engine of this process.
     engine* the_engine = nullptr;
+
+    // Coordinator: one session moved away from a lost engine.
+    struct recovery
+    {
+        std::size_t turn = 0;
+        std::string from, to;
+        std::string source;             // how HPX showed the loss
+        std::string how = "recompute";  // or snapshot
+        std::uint64_t epoch = 0;        // owner epoch from here on
+        std::size_t index = 0;          // tokens delivered before it
+        std::size_t prompt = 0;         // tokens of the first request after it
+        std::size_t kv = 0;             // of these, in the snapshot
+        double take_over_ms = 0;
+        std::int64_t seen_ns = 0;     // the coordinator saw the loss
+        std::int64_t first_ns = 0;    // next token delivered
+    };
 
     // Coordinator: what it knows about one session.
     struct session_state
@@ -84,10 +114,37 @@ namespace {
         hpx::mutex mtx;
         std::uint64_t epoch = 1;    // current owner epoch
         tokens delivered;           // to the client, over all turns
+        std::vector<std::uint64_t> epochs;    // owner epoch of each of them
         std::uint64_t stale = 0;        // dropped: old owner epoch
         std::uint64_t misplaced = 0;    // dropped: not the next index
+        std::vector<recovery> recoveries;
+        std::size_t mark_at = 0;    // tell the runner at this many tokens
     };
     std::map<std::string, std::unique_ptr<session_state>> table;
+
+    void nap(int ms)
+    {
+        hpx::this_thread::sleep_for(std::chrono::milliseconds(ms));
+    }
+
+    // Wall clock, to compare with the time the runner writes at the failure.
+    std::int64_t now_ns()
+    {
+        return std::chrono::duration_cast<std::chrono::nanoseconds>(
+            std::chrono::system_clock::now().time_since_epoch())
+            .count();
+    }
+
+    // Markers for the runner, which is on the same node.
+    void put(std::string const& name)
+    {
+        std::string const path = dir + "/" + name;
+        {
+            std::ofstream out(path + ".tmp", std::ios::trunc);
+            out << "1";
+        }
+        std::rename((path + ".tmp").c_str(), path.c_str());
+    }
 }    // namespace
 
 ///////////////////////////////////////////////////////////////////////////////
@@ -166,18 +223,27 @@ struct mailbox : hpx::components::component_base<mailbox>
         std::uint64_t index, std::int32_t token)
     {
         session_state& s = *table.at(name);
-        std::lock_guard<hpx::mutex> l(s.mtx);
-        if (epoch != s.epoch)
+        bool mark = false;
         {
-            ++s.stale;
-            return false;
+            std::lock_guard<hpx::mutex> l(s.mtx);
+            if (epoch != s.epoch)
+            {
+                ++s.stale;
+                return false;
+            }
+            if (index != s.delivered.size())
+            {
+                ++s.misplaced;
+                return false;
+            }
+            s.delivered.push_back(token);
+            s.epochs.push_back(epoch);
+            if (!s.recoveries.empty() && s.recoveries.back().first_ns == 0)
+                s.recoveries.back().first_ns = now_ns();
+            mark = s.delivered.size() == s.mark_at;
         }
-        if (index != s.delivered.size())
-        {
-            ++s.misplaced;
-            return false;
-        }
-        s.delivered.push_back(token);
+        if (mark)
+            put("mid.turn");
         return true;
     }
 
@@ -218,6 +284,7 @@ struct engine_host : hpx::components::component_base<engine_host>
 
 private:
     std::atomic<std::int32_t> next_request_{0};
+    std::atomic<bool> stalled_{false};
     hpx::mutex mtx_;
     std::map<std::string, stored_session> store_;
     std::map<std::string, std::uint64_t> newest_epoch_;
@@ -307,6 +374,15 @@ save_result engine_host::save_session(std::string name, std::uint64_t epoch,
     s.turn = turn;
     s.history = std::move(snap.tokens);
     s.kv = std::move(snap.kv);
+    // F6: engine 0 stalls in its first snapshot of the second turn, exported
+    // but not sent, and is killed there.
+    if (failure == "F6" && role == "engine" && proc_index == 0 &&
+        turn == static_cast<std::int32_t>(fault_turn) &&
+        !stalled_.exchange(true))
+    {
+        put("snapshotting");
+        nap(10000);
+    }
     auto const t1 = clk::now();
     r.stored = hpx::async<keep_action>(store, std::move(s)).get();
     r.send_ms = ms_since(t1);
@@ -360,22 +436,6 @@ namespace {
             if (std::strcmp(argv[i], key) == 0)
                 return argv[i + 1];
         return dflt;
-    }
-
-    void nap(int ms)
-    {
-        hpx::this_thread::sleep_for(std::chrono::milliseconds(ms));
-    }
-
-    // Ready markers for the runner, which is on the same node.
-    void put(std::string const& name)
-    {
-        std::string const path = dir + "/" + name;
-        {
-            std::ofstream out(path + ".tmp", std::ios::trunc);
-            out << "1";
-        }
-        std::rename((path + ".tmp").c_str(), path.c_str());
     }
 
     // Let every thread this process has now run on cpus. HPX pins its workers
@@ -654,6 +714,425 @@ namespace {
             st.delivered.size() == before;
     }
 
+    // ---- step 5: sessions that outlive their engine ----------------------
+
+    enum class reply
+    {
+        ok,
+        lost,     // HPX shows the host as gone; source says how
+        failed    // anything else; already reported
+    };
+
+    // Send a call to h and wait for its answer. A call to a locality that dies
+    // never completes, so admission is polled meanwhile.
+    template <typename T, typename F>
+    reply ask_host(F&& send, host const& h, std::string const& what, T& out,
+        std::string& source)
+    {
+        auto const t0 = clk::now();
+        try
+        {
+            hpx::future<T> f = send();
+            while (f.wait_for(std::chrono::milliseconds(5)) !=
+                hpx::future_status::ready)
+            {
+                if (sv::check_admission(hpx::naming::get_locality_from_id(h.id),
+                        h.join_epoch) == sv::dispatch_outcome::rejected_fenced)
+                {
+                    source = "admission";
+                    return reply::lost;
+                }
+                if (ms_since(t0) > 60000.0)
+                {
+                    problem(what + " on " + h.name + ": no answer");
+                    return reply::failed;
+                }
+            }
+            out = f.get();
+            return reply::ok;
+        }
+        catch (hpx::exception const& e)
+        {
+            source = std::string("error:") +
+                hpx::get_error_name(hpx::get_error(e));
+            return reply::lost;
+        }
+        catch (std::exception const& e)
+        {
+            problem(what + " on " + h.name + ": " + e.what());
+            return reply::failed;
+        }
+    }
+
+    bool hits_mid_turn()
+    {
+        return failure == "F2" || failure == "F3" || failure == "F4" ||
+            failure == "F7";
+    }
+
+    // True if the failure takes away the engine that session s starts on.
+    bool affected(std::size_t s)
+    {
+        std::size_t const e = s % engines.size();
+        if (failure == "F7")
+            return e < 2;
+        return e == 0 && failure != "F0" && failure != "F4";
+    }
+
+    // The sessions start the second turn together, so that the failure finds
+    // all of them in the same state: first turn done and, with R2, stored.
+    std::atomic<std::size_t> arrived{0};
+    std::atomic<bool> released{false};
+
+    void start_fault_turn_together(std::size_t s)
+    {
+        ++arrived;
+        if (s != 0)
+        {
+            while (!released && problems == 0)
+                nap(1);
+            return;
+        }
+        while (arrived < sessions.size() && problems == 0)
+            nap(1);
+        if (failure == "F1" && problems == 0)
+        {
+            put("idle");    // the runner kills engine 0 now
+            auto const t0 = clk::now();
+            while (!std::ifstream(dir + "/go.on"))
+            {
+                if (ms_since(t0) > 30000.0)
+                {
+                    problem("the runner did not go on");
+                    break;
+                }
+                nap(1);
+            }
+        }
+        released = true;
+    }
+
+    // What one session saw in step 5.
+    struct outcome
+    {
+        bool done = false;
+        bool equal = true;
+    };
+
+    // Play one session to the end, on a spare once its engine is lost; runs as
+    // an HPX task.
+    outcome play_through_failure(std::size_t s)
+    {
+        session const& se = sessions[s];
+        session_state& st = *table.at(se.name);
+        std::size_t const budget = static_cast<std::size_t>(max_new);
+
+        host const* owner = &engines[s % engines.size()];
+        std::size_t store = (s % engines.size()) % spares.size();
+        std::uint64_t epoch = 1;
+        bool stored = false;      // a snapshot is on spares[store]
+        bool resident = false;    // the owner holds the session's KV cache
+        bool recovered = false;
+
+        outcome r;
+
+        // Give the session to the spare that stores its snapshots.
+        auto recover = [&](std::size_t t, std::string const& source) {
+            recovery rec;
+            rec.seen_ns = now_ns();
+            if (recovered)
+            {
+                problem(se.name + ": lost " + owner->name + " as well, " +
+                    source);
+                return false;
+            }
+            recovered = true;
+            rec.turn = t;
+            rec.source = source;
+            rec.from = owner->name;
+            owner = &spares[store];
+            rec.to = owner->name;
+            store = (store + 1) % spares.size();
+            {
+                // From here on, the old owner's tokens are refused.
+                std::lock_guard<hpx::mutex> l(st.mtx);
+                epoch = ++st.epoch;
+                rec.epoch = epoch;
+                rec.index = st.delivered.size();
+                st.recoveries.push_back(rec);
+            }
+            put("fenced");    // F3: the runner resumes the old owner
+            resident = false;
+            if (!stored)
+                return true;
+
+            stored = false;
+            auto const t0 = clk::now();
+            take_over_result to;
+            std::string again;
+            reply const a = ask_host(
+                [&] {
+                    return sv::dispatch_work<take_over_action>(
+                        owner->id, owner->join_epoch, se.name, epoch);
+                },
+                *owner, se.name + " take over", to, again);
+            if (a == reply::lost)
+                problem(se.name + ": take over on " + owner->name + ": " + again);
+            if (a != reply::ok)
+                return false;
+            std::lock_guard<hpx::mutex> l(st.mtx);
+            st.recoveries.back().how = "snapshot";
+            st.recoveries.back().kv = to.history;
+            st.recoveries.back().take_over_ms = ms_since(t0);
+            resident = true;
+            return true;
+        };
+
+        tokens history;
+        for (std::size_t t = 0; t != se.turns.size(); ++t)
+        {
+            if (t == fault_turn)
+                start_fault_turn_together(s);
+            history.insert(
+                history.end(), se.turns[t].begin(), se.turns[t].end());
+            std::size_t first = 0;
+            {
+                std::lock_guard<hpx::mutex> l(st.mtx);
+                first = st.delivered.size();
+                if (s == 0 && t == fault_turn && hits_mid_turn())
+                {
+                    // Another point in the turn from run to run.
+                    std::size_t const n = 5 +
+                        static_cast<std::size_t>(run_index) % 30;
+                    st.mark_at = first +
+                        std::min(n, reference[0][fault_turn].size() / 2);
+                }
+            }
+            auto delivered = [&] {
+                std::lock_guard<hpx::mutex> l(st.mtx);
+                return tokens(st.delivered.begin() +
+                        static_cast<std::ptrdiff_t>(first),
+                    st.delivered.end());
+            };
+
+            auto const t0 = clk::now();
+            tokens got = delivered();
+            // A turn can be complete although its owner was lost before it
+            // could say so; then there is nothing left to ask for.
+            while (got.size() < budget)
+            {
+                tokens prompt = history;
+                prompt.insert(prompt.end(), got.begin(), got.end());
+                {
+                    std::lock_guard<hpx::mutex> l(st.mtx);
+                    if (!st.recoveries.empty() &&
+                        st.recoveries.back().prompt == 0)
+                    {
+                        st.recoveries.back().prompt = prompt.size();
+                    }
+                }
+                turn_result tr;
+                std::string source;
+                reply const a = ask_host(
+                    [&] {
+                        return sv::dispatch_work<run_turn_action>(owner->id,
+                            owner->join_epoch, se.name, epoch,
+                            static_cast<std::uint64_t>(first + got.size()),
+                            prompt,
+                            static_cast<std::int32_t>(budget - got.size()),
+                            box);
+                    },
+                    *owner, se.name + " turn " + std::to_string(t), tr, source);
+                if (a == reply::failed)
+                    return r;
+                if (a == reply::lost)
+                {
+                    if (!recover(t, source))
+                        return r;
+                    got = delivered();
+                    continue;
+                }
+                std::size_t const before = got.size();
+                got = delivered();
+                if (tr.status != "ok" || tr.produced != got.size() - before ||
+                    tr.reused != resident)
+                {
+                    problem(se.name + " turn " + std::to_string(t) + " on " +
+                        owner->name + ": status " + tr.status + ", produced " +
+                        std::to_string(tr.produced) + ", delivered " +
+                        std::to_string(got.size() - before) + ", reused " +
+                        std::to_string(tr.reused) + ", resident " +
+                        std::to_string(resident));
+                    return r;
+                }
+                resident = true;
+                break;
+            }
+            history.insert(history.end(), got.begin(), got.end());
+            std::printf("TURN case=%s run=%d session=%s turn=%zu host=%s "
+                        "epoch=%llu tokens=%zu ms=%.1f\n",
+                test_case.c_str(), run_index, se.name.c_str(), t,
+                owner->name.c_str(), static_cast<unsigned long long>(epoch),
+                got.size(), ms_since(t0));
+
+            // Only the first difference counts: the session goes on with its
+            // own tokens, so later turns have another prompt.
+            tokens const& ref = reference[s][t];
+            if (r.equal && got != ref)
+            {
+                r.equal = false;
+                std::size_t i = 0;
+                while (i < got.size() && i < ref.size() && got[i] == ref[i])
+                    ++i;
+                std::string how = "none";
+                {
+                    std::lock_guard<hpx::mutex> l(st.mtx);
+                    if (!st.recoveries.empty())
+                        how = st.recoveries.back().how;
+                }
+                // -1: the turn ended here.
+                std::printf("DIFF case=%s run=%d session=%s turn=%zu index=%zu "
+                            "ref=%d got=%d how=%s\n",
+                    test_case.c_str(), run_index, se.name.c_str(), t, i,
+                    i < ref.size() ? ref[i] : -1, i < got.size() ? got[i] : -1,
+                    how.c_str());
+            }
+            std::fflush(stdout);
+
+            if (method != "R2" || t + 1 == se.turns.size() || !resident)
+                continue;
+            save_result sr;
+            std::string source;
+            reply const a = ask_host(
+                [&] {
+                    return sv::dispatch_work<save_session_action>(owner->id,
+                        owner->join_epoch, se.name, epoch,
+                        static_cast<std::int32_t>(t), spares[store].id);
+                },
+                *owner, se.name + " snapshot", sr, source);
+            if (a == reply::failed)
+                return r;
+            if (a == reply::lost)
+            {
+                if (!recover(t, source))
+                    return r;
+                continue;
+            }
+            if (!sr.stored)
+            {
+                problem(se.name + " snapshot refused");
+                return r;
+            }
+            stored = true;
+            std::printf("SAVE case=%s run=%d session=%s turn=%zu to=%s "
+                        "bytes=%llu export_ms=%.2f send_ms=%.2f\n",
+                test_case.c_str(), run_index, se.name.c_str(), t,
+                spares[store].name.c_str(),
+                static_cast<unsigned long long>(sr.bytes), sr.export_ms,
+                sr.send_ms);
+        }
+        r.done = true;
+        return r;
+    }
+
+    int run_failure_case()
+    {
+        if (hits_mid_turn() && reference[0][fault_turn].size() < 10)
+            fail("the second turn of the first session is too short");
+
+        auto const t0 = clk::now();
+        std::vector<hpx::future<outcome>> f;
+        for (std::size_t s = 0; s != sessions.size(); ++s)
+            f.push_back(hpx::async([s] { return play_through_failure(s); }));
+        std::vector<outcome> reports;
+        for (auto& x : f)
+            reports.push_back(x.get());
+        double const ms = ms_since(t0);
+
+        // F3: the old owner is running again. Give it time to send the tokens
+        // it still has; every one of them must be refused.
+        std::size_t late = 0, hit = 0;
+        for (std::size_t s = 0; s != sessions.size(); ++s)
+            hit += affected(s) ? 1 : 0;
+        if (failure == "F3")
+        {
+            auto const w0 = clk::now();
+            while (late < hit && ms_since(w0) < 15000.0)
+            {
+                nap(20);
+                late = 0;
+                for (std::size_t s = 0; s != sessions.size(); ++s)
+                {
+                    session_state& st = *table.at(sessions[s].name);
+                    std::lock_guard<hpx::mutex> l(st.mtx);
+                    late += affected(s) && st.stale > 0 ? 1 : 0;
+                }
+            }
+        }
+
+        // When the runner injected the failure. Used to measure, not to detect.
+        std::int64_t fault_ns = 0;
+        std::ifstream(dir + "/fault.ns") >> fault_ns;
+        if (failure != "F0" && fault_ns == 0)
+            problem("the failure was not injected");
+
+        std::size_t equal = 0, done = 0, recovered = 0, delivered = 0;
+        std::uint64_t stale = 0, misplaced = 0;
+        bool g3 = true, g5 = true;
+        for (std::size_t s = 0; s != sessions.size(); ++s)
+        {
+            session_state& st = *table.at(sessions[s].name);
+            std::lock_guard<hpx::mutex> l(st.mtx);
+            equal += reports[s].done && reports[s].equal ? 1 : 0;
+            done += reports[s].done ? 1 : 0;
+            delivered += st.delivered.size();
+            stale += st.stale;
+            misplaced += st.misplaced;
+            recovered += st.recoveries.size();
+            // A session is recovered exactly if its engine was taken away, and
+            // not before that.
+            g5 = g5 && st.recoveries.size() == (affected(s) ? 1u : 0u);
+            for (recovery const& rec : st.recoveries)
+            {
+                g5 = g5 && rec.seen_ns >= fault_ns;
+                // No token of the old owner after the move, none of the new
+                // owner before it.
+                for (std::size_t i = 0; i != st.epochs.size(); ++i)
+                    g3 = g3 && (st.epochs[i] >= rec.epoch) == (i >= rec.index);
+                auto since = [](std::int64_t from, std::int64_t to) {
+                    return from == 0 || to == 0 ?
+                        -1.0 :
+                        static_cast<double>(to - from) / 1e6;
+                };
+                std::printf("RECOVER case=%s run=%d session=%s turn=%zu "
+                            "from=%s to=%s source=%s how=%s index=%zu "
+                            "prompt=%zu prefilled=%zu detect_ms=%.1f "
+                            "take_over_ms=%.2f resume_ms=%.1f total_ms=%.1f\n",
+                    test_case.c_str(), run_index, sessions[s].name.c_str(),
+                    rec.turn, rec.from.c_str(), rec.to.c_str(),
+                    rec.source.c_str(), rec.how.c_str(), rec.index, rec.prompt,
+                    rec.prompt - std::min(rec.kv, rec.prompt),
+                    since(fault_ns, rec.seen_ns), rec.take_over_ms,
+                    since(rec.seen_ns, rec.first_ns),
+                    since(fault_ns, rec.first_ns));
+            }
+        }
+
+        bool const g2 = misplaced == 0;
+        bool const g4 = done == sessions.size();
+        bool const ok = g2 && g3 && g4 && g5 && problems == 0;
+        std::printf("TRIAL case=%s run=%d ok=%d equal=%zu/%zu g2=%d g3=%d "
+                    "g4a=%d g5=%d recovered=%zu/%zu stale=%llu late=%zu/%zu "
+                    "problems=%d delivered=%zu ms=%.0f tokens_per_s=%.1f\n",
+            test_case.c_str(), run_index, ok ? 1 : 0, equal, sessions.size(),
+            g2 ? 1 : 0, g3 ? 1 : 0, g4 ? 1 : 0, g5 ? 1 : 0, recovered, hit,
+            static_cast<unsigned long long>(stale), late,
+            failure == "F3" ? hit : std::size_t(0), problems.load(), delivered,
+            ms, 1000.0 * static_cast<double>(delivered) / ms);
+        std::fflush(stdout);
+        return ok ? 0 : 1;
+    }
+
     void find_and_join()
     {
         auto find = [](std::string const& r, int n, std::vector<host>& out) {
@@ -709,6 +1188,8 @@ namespace {
         box = hpx::new_<mailbox>(hpx::find_here()).get();
         for (auto const& s : sessions)
             table[s.name] = std::make_unique<session_state>();
+        if (!failure.empty())
+            return run_failure_case();
 
         auto const t0 = clk::now();
         std::vector<hpx::future<session_report>> f;
@@ -789,8 +1270,26 @@ int main(int argc, char** argv)
     bool const is_engine = role == "engine" || role == "spare";
     if (cpus.empty())
         fail("--r-cpus is required");
-    if (test_case != "stay" && test_case != "snapshot" && test_case != "move")
+    if (test_case.size() == 5 && test_case[0] == 'F')
+    {
+        failure = test_case.substr(0, 2);
+        method = test_case.substr(3);
+        std::set<std::string> const known{
+            "F0", "F1", "F2", "F3", "F4", "F6", "F7"};
+        // R1 takes no snapshots, so nothing can be killed during one.
+        if (!known.count(failure) || test_case[2] != '_' ||
+            (method != "R1" && method != "R2") || test_case == "F6_R1")
+        {
+            fail("unknown case " + test_case);
+        }
+        if (failure == "F7" && (n_engines != 2 || n_spares != 2))
+            fail("F7 needs two engines and two spares");
+    }
+    else if (test_case != "stay" && test_case != "snapshot" &&
+        test_case != "move")
+    {
         fail("unknown case " + test_case);
+    }
     if (n_engines < 1 || n_spares < 2)
         fail("need at least one engine and two spares");
 
