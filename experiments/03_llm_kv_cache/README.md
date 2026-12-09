@@ -355,8 +355,10 @@ the coordinator seeing it, resume from there to the next token delivered.
 - **Snapshots shorten the resume** to about a third: 179 to 188 ms against 551 to 559 ms in F2 and F7.
   Detection, 0.9 to 2.2 s, is most of the time either way. H10 needs the sweep over session length in
   step 6.
-- **One run did not start:** in F4_R2 run 16 the coordinator ended with `std::terminate` inside HPX
-  start-up (`initialize_agas`), before any session. The cause is not established.
+- **One run did not start:** in F4_R2 run 16 the coordinator ended in HPX start-up, before any
+  session, with `bind: Address already in use`. The runner picks a free port before it starts a
+  process, and another process took it in between. The runner already started the other processes
+  again in that case; since then it does so for the coordinator too.
 - **Failure-free speed** with and without snapshots: 144.8 and 145.2 tokens per second (F0). H11 is
   measured in step 6.
 

@@ -1318,6 +1318,8 @@ int main(int argc, char** argv)
     }
     if (!hpx::start(nullptr, hargc, hargs.data(), params))
         fail("hpx::start failed");
+    if (role == "coord")
+        put("coord.started");    // the runner starts it again until then
 
     // llama.cpp is set up here, on the main thread, because HPX tasks have
     // small stacks.
