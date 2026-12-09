@@ -91,7 +91,7 @@ in that InferX stage.
 Status: stage 1 done ([`results/stage1.md`](results/stage1.md)); stage 2 done on one node and
 across three nodes ([`results/stage2.md`](results/stage2.md)), including its cost runs (H6, H7);
 stage 3, the LLM runtime with a resident KV cache, in progress: steps 1 to 5 of section 9.11 are run
-on one node, with C4 open. This plan is the single source of truth for scope; findings from each stage are folded
+on one node. This plan is the single source of truth for scope; findings from each stage are folded
 back into it.
 
 ---
@@ -621,7 +621,8 @@ Step 3 moves the snapshot between two processes through files; C5 moves it betwe
 C3 passes on sessions resumed at a turn boundary. Sessions resumed in the middle of a turn prefill
 tokens that the reference decoded one by one, so their match rate is recorded, not gated. C3 passes:
 240 of 240 at a boundary, and 240 of 240 in the middle of a turn. Recompute differs in 9 of 16
-distinct cases, so C4 stays open until more sessions are tested against the near-tie limit in 9.5
+distinct cases, so C4 stayed open after step 3. It passes on the recompute sessions of step 5: 205
+of 300 differ from the reference, at 23 distinct points, all at a near-tie (largest gap 0.264)
 ([C3 and C4 results](../experiments/03_llm_kv_cache/README.md#c3-and-c4-results)).
 
 Step 4 runs without failures in three cases: sessions stay on their engine, sessions stay and every
