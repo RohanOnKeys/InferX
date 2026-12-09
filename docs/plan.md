@@ -90,8 +90,8 @@ in that InferX stage.
 
 Status: stage 1 done ([`results/stage1.md`](results/stage1.md)); stage 2 done on one node and
 across three nodes ([`results/stage2.md`](results/stage2.md)), including its cost runs (H6, H7);
-stage 3, the LLM runtime with a resident KV cache, in progress: steps 1 to 4 of section 9.11 are run,
-with C4 open. This plan is the single source of truth for scope; findings from each stage are folded
+stage 3, the LLM runtime with a resident KV cache, in progress: steps 1 to 5 of section 9.11 are run
+on one node, with C4 open. This plan is the single source of truth for scope; findings from each stage are folded
 back into it.
 
 ---
@@ -283,13 +283,14 @@ timeout 500 ms. Full tables in
 | H6 | Recovery time follows the number of recomputed steps | 2 | Recovery time does not grow with recomputed steps | Holds for the part after detection: 18 ms plus 5.2 ms per re-run step; detection (0.9 to 1.5 s) dominates [s2] |
 | H7 | Failure-free cost of owner epochs and snapshots is small relative to a stencil step | 2 | Cost above 10 percent of step time at the chosen grain size | Holds for k of at least 200 (5.5 %); fails at k = 100 (13.7 %) and at the matrix's k = 40 (37.9 %), with 1.52 ms per step and 8 MB per slot [s2] |
 
-| H8 | Recovering a session onto a spare engine gives the reference tokens, with R1 and with R2 | 3 | A G1 divergence that is not at a near-tie (9.5) | Open |
-| H9 | No token from a zombie engine reaches the client once its owner epoch is fenced | 3 | G3 fails in F3 | Open |
+| H8 | Recovering a session onto a spare engine gives the reference tokens, with R1 and with R2 | 3 | A G1 divergence that is not at a near-tie (9.5) | Not falsified on one node: every divergence is at a near-tie (largest gap 0.264). R2 gives the reference tokens in 300 of 300 recovered sessions, and in 40 of 60 when the latest snapshot is lost (F6); R1 in 95 of 300 [s3] |
+| H9 | No token from a zombie engine reaches the client once its owner epoch is fenced | 3 | G3 fails in F3 | Holds on one node: in 60 F3 runs the resumed engine sent tokens for 120 of 120 sessions, all refused [s3] |
 | H10 | R2 recovers a session faster than R1 beyond some session length | 3 | R1 is faster at every tested length | Open |
 | H11 | One snapshot per turn costs little next to decoding | 3 | Failure-free tokens per second drop by more than 10 percent with R2 snapshots | Open |
 
 H1 to H4 were expectations from langX and the source; their outcomes come from stage 1, job
-225624. H5 comes from stage 2, jobs 227426 and 227702; H6 and H7 from job 228217.
+225624. H5 comes from stage 2, jobs 227426 and 227702; H6 and H7 from job 228217. H8 and H9 come
+from stage 3, job 231309.
 
 ---
 
@@ -632,7 +633,11 @@ every case, and 120 of 120 old owners refused
 
 Step 5 injects every failure in the second turn, at a point that changes from run to run, so that the
 trials are not copies of one case
-([step 5](../experiments/03_llm_kv_cache/README.md#step-5-the-failure-matrix)).
+([step 5](../experiments/03_llm_kv_cache/README.md#step-5-the-failure-matrix)). Step 5 on one node:
+every session survives, and G2 to G5 pass in all 389 runs that started. G1 fails only in F6 (15 of 30
+runs), where the spare imports the older snapshot and prefills a whole turn; those sessions differ at
+near-ties, but the rule allows that only after recompute
+([step 5 results](../experiments/03_llm_kv_cache/README.md#step-5-results)).
 
 C3 checks the premise of R2 (restored state continues exactly) and C4 the premise of the near-tie
 rule for R1, before any failure depends on them. A C3 failure stops the stage until it is
