@@ -27,7 +27,7 @@ Codes used in this document (full list: [plan, codes](../../docs/plan.md#codes))
 
 **Status:** step 1 (C1) is accepted as a base to build on, with two of the fork's tests open
 ([C1 results](#c1-results)). Step 2 (C2) passes in 30 of 30 runs ([C2 results](#c2-results)).
-Step 3: C3 passes in 30 of 30 runs, C4 is measured and stays open
+Step 3: C3 passes in 30 of 30 runs; C4 passes on the recompute sessions of step 5
 ([C3 and C4 results](#c3-and-c4-results)). Step 4 (C5) passes in 30 of 30 runs of every case
 ([C5 results](#c5-results)). Step 5, the failure matrix, ran on one node: recovery works in every
 case, and G1 fails only in F6, where the latest snapshot is lost ([step 5 results](#step-5-results)).
@@ -188,7 +188,7 @@ repeated 30 times. Sizes and times are medians.
   boundary and in the middle of a turn. All 60 processes ended cleanly and all 30 donors produced
   the same tokens.
 - **Snapshots are cheap here:** 5.04 MB, 1.80 ms to export, about 1 ms to import.
-- **C4 stays open.** Recompute differs from the reference in 9 of the 16 cases, and the same 9 differ
+- **C4 was left open here.** Recompute differs from the reference in 9 of the 16 cases, and the same 9 differ
   in every run. The repeats show that the differences are deterministic; they do not add cases, so
   16 cases are too few for a rate.
 - **The gap at the first difference** is 0.004 to 0.164 in logits for 8 of the 9 cases. In the ninth,
@@ -199,6 +199,11 @@ repeated 30 times. Sizes and times are medians.
   snapshot runs use the same one and match.
 - **The times** start when the spare begins the resume. They leave out failure detection and moving
   the snapshot between processes.
+- **C4 passes on the step 5 data**, with the near-tie limit of 0.5 logits set before step 5 ran
+  ([plan section 9.5](../../docs/plan.md#95-recovery)). In step 5, 205 of 300 sessions recovered by
+  recompute differed from the reference, at 23 distinct points, and every one at a near-tie: the
+  largest gap is 0.264 ([step 5 results](#step-5-results)). Of the 9 cases above, 8 are under the
+  limit too; the ninth, where a run ended the turn, was not measured.
 
 ## Step 4 (C5): engines on separate localities
 
