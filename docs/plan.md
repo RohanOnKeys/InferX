@@ -634,7 +634,7 @@ every case, and 120 of 120 old owners refused
 Step 5 injects every failure in the second turn, at a point that changes from run to run, so that the
 trials are not copies of one case
 ([step 5](../experiments/03_llm_kv_cache/README.md#step-5-the-failure-matrix)). Step 5 on one node:
-every session survives, and G2 to G5 pass in all 389 runs that started. G1 fails only in F6 (15 of 30
+every session survives, and G2 to G5 pass in all 389 runs that started; the 390th lost its port at start-up. G1 fails only in F6 (15 of 30
 runs), where the spare imports the older snapshot and prefills a whole turn; those sessions differ at
 near-ties, but the rule allows that only after recompute
 ([step 5 results](../experiments/03_llm_kv_cache/README.md#step-5-results)).

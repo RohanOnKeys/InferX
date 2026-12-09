@@ -117,7 +117,7 @@ for j in $(seq 0 $((SPARES - 1))); do
   start_ready "spare$j" "$D/spare$j.ready" spare "$j" "${CPUS[$((ENGINES + j))]}" \
     || finish "spare${j}_not_ready"
 done
-start coord coord 0 "${CPUS[$((ENGINES + SPARES))]}"
+start_ready coord "$D/coord.started" coord 0 "${CPUS[$((ENGINES + SPARES))]}"   || finish coord_not_ready
 COORD=$LAST
 inject
 for _ in $(seq "${COORD_TIMEOUT_S:-300}"); do
