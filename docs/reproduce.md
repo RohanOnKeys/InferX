@@ -29,6 +29,7 @@ Source `bench/setup/rostam_env.sh` in the shell before `sbatch`; Slurm passes th
 | [stage 3 README](../experiments/03_llm_kv_cache/README.md#c2-results) | step 2 (C2), stable reference | `RUNS=30 sbatch experiments/03_llm_kv_cache/c2.sbatch` (smoke: without `RUNS`) | 230857 smoke, 230858 (`e0a4db6`) |
 | [stage 3 README](../experiments/03_llm_kv_cache/README.md#c3-and-c4-results) | step 3 (C3, C4), session handover | `RUNS=30 sbatch experiments/03_llm_kv_cache/c3.sbatch` (smoke: without `RUNS`); engine commit `d8593207` | 231249 smoke, 231250 (`503741f`) |
 | [stage 3 README](../experiments/03_llm_kv_cache/README.md#c5-results) | step 4 (C5), engines on separate localities | `RUNS=30 sbatch experiments/03_llm_kv_cache/c5.sbatch` (smoke: without `RUNS`); engine commit `d8593207` | 231262 failed at startup (`0a15b6b`), 231268 smoke, 231269 (`818da26`) |
+| [stage 3 README](../experiments/03_llm_kv_cache/README.md#step-5-results) | step 5, failure matrix | `RUNS=30 sbatch experiments/03_llm_kv_cache/step5.sbatch` (smoke: without `RUNS`); engine commit `d8593207` | 231304 smoke, 231309 (`96ef648`) |
 | [`stage1.md`](results/stage1.md), [`stage2.md`](results/stage2.md) | tables from a job log | `bash experiments/01_stateful_component/summarize.sh stage1_<job>.out` | |
 
 Job 225622 predates the probe timing fix (PR #6); its results are valid, its probe times are not.

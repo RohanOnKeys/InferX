@@ -29,7 +29,9 @@ Codes used in this document (full list: [plan, codes](../../docs/plan.md#codes))
 ([C1 results](#c1-results)). Step 2 (C2) passes in 30 of 30 runs ([C2 results](#c2-results)).
 Step 3: C3 passes in 30 of 30 runs, C4 is measured and stays open
 ([C3 and C4 results](#c3-and-c4-results)). Step 4 (C5) passes in 30 of 30 runs of every case
-([C5 results](#c5-results)). Step 5, the failure matrix, is written, not yet run. Design:
+([C5 results](#c5-results)). Step 5, the failure matrix, ran on one node: recovery works in every
+case, and G1 fails only in F6, where the latest snapshot is lost ([step 5 results](#step-5-results)).
+Design:
 [plan section 9](../../docs/plan.md#9-stage-3-llm-runtime-with-a-resident-kv-cache).
 HPX: master `161df7fc6`. Engine: `llama-hpx-engine` from
 [byekrang/llama.cpp](https://github.com/byekrang/llama.cpp), branch `hpx-run-level-analyzer`, at a
@@ -303,6 +305,60 @@ A run passes a gate when:
 sbatch experiments/03_llm_kv_cache/step5.sbatch            # smoke run, 2 runs per case
 RUNS=30 sbatch experiments/03_llm_kv_cache/step5.sbatch    # full run
 ```
+
+### Step 5 results
+
+Job 231309, 30 runs per case (smoke run: 231304, 2 runs per case). SmolLM2-360M (q8_0), one `medusa`
+node, poll timeout 500 ms. A recovered session is one whose engine was killed or frozen.
+
+| Case | Runs | Sessions equal | Near-tie | Other | G1 | G2 to G5 | Recovered | Late tokens refused |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| F0_R1 | 30/30 | 120/120 | 0 | 0 | 30/30 | 30/30 | 0 | |
+| F0_R2 | 30/30 | 120/120 | 0 | 0 | 30/30 | 30/30 | 0 | |
+| F1_R1 | 30/30 | 90/120 | 30 | 0 | 30/30 | 30/30 | 60/60 | |
+| F1_R2 | 30/30 | 120/120 | 0 | 0 | 30/30 | 30/30 | 60/60 | |
+| F2_R1 | 30/30 | 78/120 | 42 | 0 | 30/30 | 30/30 | 60/60 | |
+| F2_R2 | 30/30 | 120/120 | 0 | 0 | 30/30 | 30/30 | 60/60 | |
+| F3_R1 | 30/30 | 81/120 | 39 | 0 | 30/30 | 30/30 | 60/60 | 60/60 sessions |
+| F3_R2 | 30/30 | 120/120 | 0 | 0 | 30/30 | 30/30 | 60/60 | 60/60 sessions |
+| F4_R1 | 30/30 | 120/120 | 0 | 0 | 30/30 | 30/30 | 0 | |
+| F4_R2 | 29/30 | 116/116 | 0 | 0 | 29/29 | 29/29 | 0 | |
+| F6_R2 | 30/30 | 100/120 | 0 | 20 | 15/30 | 30/30 | 60/60 | |
+| F7_R1 | 30/30 | 26/120 | 94 | 0 | 30/30 | 30/30 | 120/120 | |
+| F7_R2 | 30/30 | 120/120 | 0 | 0 | 30/30 | 30/30 | 120/120 | |
+
+Recovery of the sessions in F2 and F7, in ms, median (min to max). Detect runs from the failure to
+the coordinator seeing it, resume from there to the next token delivered.
+
+| Case | Tokens prefilled | Detect | Resume | Failure to next token |
+| --- | --- | --- | --- | --- |
+| F2_R1 | 124 (107 to 137) | 1299 (993 to 1672) | 551 (283 to 726) | 1753 (1301 to 2308) |
+| F2_R2 | 40 (24 to 53) | 1266 (918 to 1692) | 188 (95 to 344) | 1518 (1047 to 1953) |
+| F7_R1 | 121 (104 to 138) | 1345 (950 to 2188) | 559 (277 to 724) | 1762 (1238 to 2832) |
+| F7_R2 | 38 (21 to 53) | 1297 (893 to 2095) | 179 (83 to 346) | 1466 (1054 to 2343) |
+
+- **Every session survived.** In the 389 runs that started, every session finished on a spare, no
+  token was delivered twice or out of order, and G2 to G5 pass. All 660 losses were seen through HPX
+  admission, and only those of the killed or frozen engines.
+- **H9 holds here:** in F3 the resumed engine sent tokens for all 120 of its sessions after the move,
+  and every one was refused.
+- **A brief freeze moves nothing:** F4 recovered no session in 59 runs.
+- **Snapshot (R2) gives the reference tokens** in all 300 recovered sessions of F1, F2, F3 and F7.
+  Recompute (R1) gives them in 95 of 300; the other 205 differ at a near-tie. The largest gap among
+  the 23 distinct points is 0.264 logits, under the limit of 0.5.
+- **G1 fails in F6.** The engine dies while it saves the second turn, so the spare imports the snapshot
+  of the first turn and prefills the whole second turn, about 104 tokens, in one go. 20 of 60
+  recovered sessions differ, at 2 points, with gaps of 0.068 and 0.164. Recompute differs at the same
+  2 points with the same gaps, so the likely cause is the long prefill, as in R1, not the snapshot
+  itself. The rule set before the run allows a near-tie only after recompute, so it stays a failed
+  gate. R2 sessions that prefilled up to 53 tokens matched in every case.
+- **Snapshots shorten the resume** to about a third: 179 to 188 ms against 551 to 559 ms in F2 and F7.
+  Detection, 0.9 to 2.2 s, is most of the time either way. H10 needs the sweep over session length in
+  step 6.
+- **One run did not start:** in F4_R2 run 16 the coordinator ended with `std::terminate` inside HPX
+  start-up (`initialize_agas`), before any session. The cause is not established.
+- **Failure-free speed** with and without snapshots: 144.8 and 145.2 tokens per second (F0). H11 is
+  measured in step 6.
 
 ## Question
 
