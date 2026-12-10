@@ -31,6 +31,7 @@ Step 3: C3 passes in 30 of 30 runs; C4 passes on the recompute sessions of step 
 ([C3 and C4 results](#c3-and-c4-results)). Step 4 (C5) passes in 30 of 30 runs of every case
 ([C5 results](#c5-results)). Step 5, the failure matrix, ran on one node: recovery works in every
 case, and G1 fails only in F6, where the latest snapshot is lost ([step 5 results](#step-5-results)).
+Step 6, session length and snapshot cost, is written, not yet run.
 Design:
 [plan section 9](../../docs/plan.md#9-stage-3-llm-runtime-with-a-resident-kv-cache).
 HPX: master `161df7fc6`. Engine: `llama-hpx-engine` from
@@ -366,6 +367,30 @@ the coordinator seeing it, resume from there to the next token delivered.
   again in that case; since then it does so for the coordinator too.
 - **Failure-free speed** with and without snapshots: 144.8 and 145.2 tokens per second (F0). H11 is
   measured in step 6.
+
+## Step 6: session length and snapshot cost
+
+Every session starts with the first L tokens of a note about a town (`context.txt`), followed by its
+usual three turns, for L of 0, 128, 256, 512 and 1024. A line `@context <L> <file>` in the fixtures
+does this, so the reference and the cluster read the same sessions. At each length:
+
+| Case | Measures |
+| --- | --- |
+| F2_R1, F2_R2 | recovery of the sessions of a killed engine by recompute and by snapshot: tokens prefilled, resume time (H10) |
+| F0_R1, F0_R2 | tokens per second without and with a snapshot after every turn, and snapshot size and time (H11) |
+
+Resume runs from the coordinator seeing the loss to the next token delivered. Detection comes before
+it and does not depend on the method, so it is reported but not compared. H11 fails at a length if
+snapshots cost more than 10 percent of the tokens per second.
+
+```bash
+. bench/setup/rostam_env.sh
+sbatch experiments/03_llm_kv_cache/step6.sbatch            # smoke run, 2 runs per case and length
+RUNS=10 sbatch experiments/03_llm_kv_cache/step6.sbatch    # full run
+```
+
+The full run has 10 runs per case and length, so each recovery median comes from 20 sessions. `MODEL`
+selects another model for the same sweep.
 
 ## Question
 

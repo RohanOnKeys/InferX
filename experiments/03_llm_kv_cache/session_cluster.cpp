@@ -1025,11 +1025,11 @@ namespace {
             }
             stored = true;
             std::printf("SAVE case=%s run=%d session=%s turn=%zu to=%s "
-                        "bytes=%llu export_ms=%.2f send_ms=%.2f\n",
+                        "bytes=%llu tokens=%zu export_ms=%.2f send_ms=%.2f\n",
                 test_case.c_str(), run_index, se.name.c_str(), t,
                 spares[store].name.c_str(),
-                static_cast<unsigned long long>(sr.bytes), sr.export_ms,
-                sr.send_ms);
+                static_cast<unsigned long long>(sr.bytes), history.size(),
+                sr.export_ms, sr.send_ms);
         }
         r.done = true;
         return r;
