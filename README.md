@@ -81,7 +81,9 @@ Found in InferX:
 Stage 1 is done: [`docs/results/stage1.md`](docs/results/stage1.md). Stage 2, the stateful
 stencil, is done on one node and across three nodes, with its cost measured:
 [`docs/results/stage2.md`](docs/results/stage2.md). Stage 3, the LLM runtime with a resident KV
-cache, is in progress: [`experiments/03_llm_kv_cache`](experiments/03_llm_kv_cache/README.md). The experiment plan, with the failure scenarios, probes,
+cache, is in progress: steps 1 to 6 are done on one node with SmolLM2
+([`docs/results/stage3.md`](docs/results/stage3.md)), and the runs on Gemma and across three nodes
+are next ([`experiments/03_llm_kv_cache`](experiments/03_llm_kv_cache/README.md)). The experiment plan, with the failure scenarios, probes,
 gates and exit criteria of each stage, is in [`docs/plan.md`](docs/plan.md).
 
 | Item | Value |

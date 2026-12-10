@@ -91,7 +91,7 @@ in that InferX stage.
 Status: stage 1 done ([`results/stage1.md`](results/stage1.md)); stage 2 done on one node and
 across three nodes ([`results/stage2.md`](results/stage2.md)), including its cost runs (H6, H7);
 stage 3, the LLM runtime with a resident KV cache, in progress: steps 1 to 5 of section 9.11 are run
-on one node, and step 6 on SmolLM2. This plan is the single source of truth for scope; findings from each stage are folded
+on one node, and step 6 on SmolLM2 ([`results/stage3.md`](results/stage3.md)). This plan is the single source of truth for scope; findings from each stage are folded
 back into it.
 
 ---
