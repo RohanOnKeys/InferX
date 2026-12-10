@@ -91,7 +91,7 @@ in that InferX stage.
 Status: stage 1 done ([`results/stage1.md`](results/stage1.md)); stage 2 done on one node and
 across three nodes ([`results/stage2.md`](results/stage2.md)), including its cost runs (H6, H7);
 stage 3, the LLM runtime with a resident KV cache, in progress: steps 1 to 5 of section 9.11 are run
-on one node. This plan is the single source of truth for scope; findings from each stage are folded
+on one node, and step 6 on SmolLM2. This plan is the single source of truth for scope; findings from each stage are folded
 back into it.
 
 ---
@@ -285,12 +285,12 @@ timeout 500 ms. Full tables in
 
 | H8 | Recovering a session onto a spare engine gives the reference tokens, with R1 and with R2 | 3 | A G1 divergence that is not at a near-tie (9.5) | Not falsified on one node: every divergence is at a near-tie (largest gap 0.264). R2 gives the reference tokens in 300 of 300 recovered sessions, and in 40 of 60 when the latest snapshot is lost (F6); R1 in 95 of 300 [s3] |
 | H9 | No token from a zombie engine reaches the client once its owner epoch is fenced | 3 | G3 fails in F3 | Holds on one node: in 60 F3 runs the resumed engine sent tokens for 120 of 120 sessions, all refused [s3] |
-| H10 | R2 recovers a session faster than R1 beyond some session length | 3 | R1 is faster at every tested length | Open |
-| H11 | One snapshot per turn costs little next to decoding | 3 | Failure-free tokens per second drop by more than 10 percent with R2 snapshots | Open |
+| H10 | R2 recovers a session faster than R1 beyond some session length | 3 | R1 is faster at every tested length | Holds for SmolLM2: R2 resumes faster at every length from 113 to 1138 tokens, at 0.35 to 0.07 of R1's time; the crossover lies below 113 tokens [s3] |
+| H11 | One snapshot per turn costs little next to decoding | 3 | Failure-free tokens per second drop by more than 10 percent with R2 snapshots | Holds for SmolLM2: -2.3 to 2.4 percent at every length, with snapshots of up to 47 MB [s3] |
 
 H1 to H4 were expectations from langX and the source; their outcomes come from stage 1, job
 225624. H5 comes from stage 2, jobs 227426 and 227702; H6 and H7 from job 228217. H8 and H9 come
-from stage 3, job 231309.
+from stage 3, job 231309; H10 and H11 from job 236967.
 
 ---
 
@@ -644,6 +644,10 @@ near-ties, but the rule allows that only after recompute
 Step 6 puts a note of 0 to 1024 tokens in front of every session and runs F2 with R1 and R2, and F0
 with and without snapshots, at each length
 ([step 6](../experiments/03_llm_kv_cache/README.md#step-6-session-length-and-snapshot-cost)).
+On SmolLM2, R2 resumes faster at every length (0.35 to 0.07 of R1's time) and snapshots cost at most
+2.4 percent. With the longer sessions, failure-free runs no longer reproduce the one-session-at-a-time
+reference token for token
+([step 6 results](../experiments/03_llm_kv_cache/README.md#step-6-results)).
 
 C3 checks the premise of R2 (restored state continues exactly) and C4 the premise of the near-tie
 rule for R1, before any failure depends on them. A C3 failure stops the stage until it is
