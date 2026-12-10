@@ -31,7 +31,8 @@ Step 3: C3 passes in 30 of 30 runs; C4 passes on the recompute sessions of step 
 ([C3 and C4 results](#c3-and-c4-results)). Step 4 (C5) passes in 30 of 30 runs of every case
 ([C5 results](#c5-results)). Step 5, the failure matrix, ran on one node: recovery works in every
 case, and G1 fails only in F6, where the latest snapshot is lost ([step 5 results](#step-5-results)).
-Step 6, session length and snapshot cost, is written, not yet run.
+Step 6 ran on SmolLM2: snapshot recovery is faster at every length tested, and snapshots cost at
+most 2.4 percent ([step 6 results](#step-6-results)).
 Design:
 [plan section 9](../../docs/plan.md#9-stage-3-llm-runtime-with-a-resident-kv-cache).
 HPX: master `161df7fc6`. Engine: `llama-hpx-engine` from
@@ -391,6 +392,44 @@ RUNS=10 sbatch experiments/03_llm_kv_cache/step6.sbatch    # full run
 
 The full run has 10 runs per case and length, so each recovery median comes from 20 sessions. `MODEL`
 selects another model for the same sweep.
+
+### Step 6 results
+
+Job 236967, 10 runs per case and length (smoke run: 236961, 2 runs). SmolLM2-360M (q8_0), one
+`medusa` node. All 200 runs ended with G2 to G5 passing. Medians; resume runs from the coordinator
+seeing the loss to the next token, total from the kill to the next token.
+
+| Note (tokens) | Session at recovery | R1 resume | R2 resume | R2 / R1 | R1 total | R2 total |
+| --- | --- | --- | --- | --- | --- | --- |
+| 0 | 113 | 445 ms | 154 ms | 0.35 | 1649 ms | 1341 ms |
+| 128 | 242 | 921 ms | 176 ms | 0.19 | 2165 ms | 1384 ms |
+| 256 | 370 | 1430 ms | 198 ms | 0.14 | 2773 ms | 1466 ms |
+| 512 | 626 | 2567 ms | 244 ms | 0.10 | 3779 ms | 1650 ms |
+| 1024 | 1138 | 5035 ms | 330 ms | 0.07 | 6322 ms | 1802 ms |
+
+| Note (tokens) | Tokens/s, no snapshots | Tokens/s, snapshots | Cost | Snapshot | Export | Send |
+| --- | --- | --- | --- | --- | --- | --- |
+| 0 | 148.4 | 145.2 | 2.2 % | 5.04 MB | 7.4 ms | 4.4 ms |
+| 128 | 123.6 | 122.2 | 1.1 % | 10.33 MB | 11.4 ms | 9.0 ms |
+| 256 | 101.7 | 104.0 | -2.3 % | 15.57 MB | 16.0 ms | 16.9 ms |
+| 512 | 82.3 | 80.3 | 2.4 % | 26.06 MB | 25.6 ms | 31.0 ms |
+| 1024 | 54.5 | 53.8 | 1.3 % | 47.04 MB | 42.3 ms | 68.1 ms |
+
+- **Recompute grows with the session:** about 4.5 ms per token prefilled, from 445 ms to 5.0 s. R2
+  prefills about 30 tokens at every length; its resume grows from 154 to 330 ms.
+- **H10:** R2 resumes faster at every length, from 0.35 of R1's time down to 0.07. The crossover lies
+  below the shortest session tested, 113 tokens.
+- **H11 holds for SmolLM2:** snapshots after every turn cost -2.3 to 2.4 percent of tokens per second,
+  under the 10 percent limit. The spread between lengths, including the negative value, shows the
+  noise of the measure.
+- **A snapshot takes 40.9 KB per token,** up to 47 MB at 1150 tokens.
+- **With the note, sessions differ from the reference also without a failure:** 160 of 160 at 128 to
+  512 tokens, 157 of 160 at 1024, and 10 of 160 without the note. In the smoke run the first
+  differences were mostly in sessions never recovered, and the same session differed at other points
+  in other runs. The likely cause is that two long sessions share each engine's batches in the
+  cluster, while the reference plays one session at a time; not proven. Without the note, the
+  failure-free runs of steps 4 and 5 matched in every session. Step 6 measures time and cost, so it
+  does not compare tokens.
 
 ## Question
 
