@@ -32,7 +32,8 @@ Step 3: C3 passes in 30 of 30 runs; C4 passes on the recompute sessions of step 
 ([C5 results](#c5-results)). Step 5, the failure matrix, ran on one node: recovery works in every
 case, and G1 fails only in F6, where the latest snapshot is lost ([step 5 results](#step-5-results)).
 Step 6 ran on SmolLM2: snapshot recovery is faster at every length tested, and snapshots cost at
-most 2.4 percent ([step 6 results](#step-6-results)).
+most 2.4 percent ([step 6 results](#step-6-results)). Write-up of steps 1 to 6:
+[`docs/results/stage3.md`](../../docs/results/stage3.md).
 Design:
 [plan section 9](../../docs/plan.md#9-stage-3-llm-runtime-with-a-resident-kv-cache).
 HPX: master `161df7fc6`. Engine: `llama-hpx-engine` from
