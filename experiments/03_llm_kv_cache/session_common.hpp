@@ -56,6 +56,10 @@ struct session_output
     std::_Exit(1);
 }
 
+// Fixtures: one line per turn, "<session> <user message>". A line
+// "@context <tokens> <file>" before them puts the first <tokens> tokens of a
+// note made from <file> (relative to the fixtures) in front of every session,
+// so that sessions can be made longer without changing their questions.
 inline std::vector<session> load_sessions(
     std::string const& path, llama_vocab const* vocab)
 {
@@ -63,11 +67,37 @@ inline std::vector<session> load_sessions(
     if (!in)
         fail("cannot read " + path);
     std::vector<session> all;
+    tokens context;
     std::string line;
     while (std::getline(in, line))
     {
         if (line.empty() || line[0] == '#')
             continue;
+        if (line.rfind("@context ", 0) == 0)
+        {
+            std::istringstream ss(line.substr(9));
+            std::size_t n = 0;
+            std::string file;
+            if (!(ss >> n >> file) || !all.empty())
+                fail("bad @context line in " + path);
+            if (file[0] != '/')
+                file = path.substr(0, path.find_last_of('/') + 1) + file;
+            std::ifstream f(file);
+            std::stringstream text;
+            text << f.rdbuf();
+            if (!f)
+                fail("cannot read " + file);
+            context = common_tokenize(vocab,
+                "User: Here are some notes about a town.\n" + text.str(), true,
+                false);
+            if (context.size() < n)
+            {
+                fail(file + " has " + std::to_string(context.size()) +
+                    " tokens, fewer than " + std::to_string(n));
+            }
+            context.resize(n);
+            continue;
+        }
         auto const sp = line.find(' ');
         if (sp == std::string::npos)
             fail("bad line in " + path + ": " + line);
@@ -77,9 +107,13 @@ inline std::vector<session> load_sessions(
         if (it == all.end())
             it = all.insert(all.end(), session{name, {}});
         bool const first = it->turns.empty();
-        std::string const text = std::string(first ? "" : "\n") +
+        bool const note = first && !context.empty();
+        std::string const text = std::string(first && !note ? "" : "\n") +
             "User: " + line.substr(sp + 1) + "\nAssistant:";
-        it->turns.push_back(common_tokenize(vocab, text, first, false));
+        tokens t = note ? context : tokens();
+        tokens const own = common_tokenize(vocab, text, first && !note, false);
+        t.insert(t.end(), own.begin(), own.end());
+        it->turns.push_back(std::move(t));
     }
     if (all.empty())
         fail("no sessions in " + path);

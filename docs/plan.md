@@ -527,7 +527,8 @@ One engine per locality, so losing a locality loses exactly that engine's sessio
   new tokens per turn (64); greedy sampling with a fixed seed; prompts from fixtures in the
   repository.
 - Reference: the same sessions with no failure on one engine, recorded token by token.
-- Session length is swept for H10 by the length of the fixture prompts.
+- Session length is swept for H10 and H11 by a note of L tokens in front of every session, the
+  same questions after it.
 
 ### 9.4 Ownership and the token path
 
@@ -639,6 +640,10 @@ every session survives, and G2 to G5 pass in all 389 runs that started; the 390t
 runs), where the spare imports the older snapshot and prefills a whole turn; those sessions differ at
 near-ties, but the rule allows that only after recompute
 ([step 5 results](../experiments/03_llm_kv_cache/README.md#step-5-results)).
+
+Step 6 puts a note of 0 to 1024 tokens in front of every session and runs F2 with R1 and R2, and F0
+with and without snapshots, at each length
+([step 6](../experiments/03_llm_kv_cache/README.md#step-6-session-length-and-snapshot-cost)).
 
 C3 checks the premise of R2 (restored state continues exactly) and C4 the premise of the near-tie
 rule for R1, before any failure depends on them. A C3 failure stops the stage until it is
