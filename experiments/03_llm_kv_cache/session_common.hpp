@@ -303,7 +303,10 @@ inline llama_context* make_context(lab const& l, int n_seq)
 {
     llama_context_params p = llama_context_default_params();
     p.n_ctx = 2048u * static_cast<uint32_t>(n_seq);    // 2048 per session
-    p.n_batch = 2048;
+    // A batch can hold the whole context: the engine puts every new prompt
+    // into one batch. llama.cpp still computes it in pieces of n_ubatch (512),
+    // so this does not change any result.
+    p.n_batch = p.n_ctx;
     p.n_seq_max = static_cast<uint32_t>(n_seq);
     p.n_threads = l.threads;
     p.n_threads_batch = l.threads;
@@ -322,7 +325,7 @@ inline engine_options session_engine_options(lab const& l, llama_context* ctx)
     o.lib.ctx = ctx;
     o.lib.vocab = l.vocab();
     o.lib.n_vocab = l.n_vocab();
-    o.lib.batch_capacity = 2048;
+    o.lib.batch_capacity = 2048 * n;    // the whole context, as n_batch
     o.lib.n_seq_max = n;
     o.lib.initial_idle_slots = n;
     o.lib.keep_alive = true;
