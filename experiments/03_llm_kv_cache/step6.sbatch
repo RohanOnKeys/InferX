@@ -31,9 +31,12 @@ export COMPUTE=${COMPUTE:-6}
 N=${RUNS:-2}
 LENGTHS=${LENGTHS:-0 128 256 512 1024}
 CASES=${CASES:-F0_R1 F0_R2 F2_R1 F2_R2}
+# Larger models take longer: recompute of two long sessions on a 4B model can
+# exceed the 60 s default for one call.
+export CALL_LIMIT_S=${CALL_LIMIT_S:-300} COORD_TIMEOUT_S=${COORD_TIMEOUT_S:-1800}
 
 echo "=== identity: job=${SLURM_JOB_ID:-none} node=$(hostname) commit=$(git rev-parse --short HEAD) hpx_install=$HPX_INSTALL"
-echo "=== engine: src=$ENGINE_SRC head=$(git -C "$ENGINE_SRC" rev-parse HEAD 2>/dev/null) model=$MODEL runs=$N lengths=$LENGTHS"
+echo "=== engine: src=$ENGINE_SRC head=$(git -C "$ENGINE_SRC" rev-parse HEAD 2>/dev/null) model=$MODEL runs=$N lengths=$LENGTHS call_limit_s=$CALL_LIMIT_S"
 [ "$(git -C "$ENGINE_SRC" rev-parse HEAD 2>/dev/null)" = "$ENGINE_COMMIT" ] \
   || { echo "ENGINE COMMIT MISMATCH: expected $ENGINE_COMMIT"; exit 10; }
 [ -f "$MODEL" ] || { echo "MODEL MISSING: $MODEL"; exit 10; }

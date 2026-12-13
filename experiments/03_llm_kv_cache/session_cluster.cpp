@@ -39,7 +39,7 @@
 // donor. Process setup and supervision follow experiments/02_stateful_stencil.
 //
 // Options: --r-role root|engine|spare|coord, --r-index N, --r-dir DIR,
-// --r-case stay|snapshot|move|F<n>_R<m>, --r-run N, --r-engines N, --r-spares N,
+// --r-case stay|snapshot|move|F<n>_R<m>, --r-run N, --r-engines N, --r-spares N, --r-call-limit-s S,
 // --r-cpus LIST (cores of this process: first one per HPX worker, the rest for
 // llama.cpp), --r-model GGUF, --r-sessions FILE, --r-ref DIR, --r-max-new N.
 
@@ -84,6 +84,7 @@ namespace {
     int n_engines = 2;
     int n_spares = 2;
     int max_new = 64;
+    double call_limit_ms = 60000;    // step 5: longest wait for one call
 
     // Step 5: the case is <failure>_<method>. Empty in step 4.
     std::string failure, method;
@@ -742,7 +743,7 @@ namespace {
                     source = "admission";
                     return reply::lost;
                 }
-                if (ms_since(t0) > 60000.0)
+                if (ms_since(t0) > call_limit_ms)
                 {
                     problem(what + " on " + h.name + ": no answer");
                     return reply::failed;
@@ -1262,6 +1263,8 @@ int main(int argc, char** argv)
     n_engines = std::atoi(arg(argc, argv, "--r-engines", "2").c_str());
     n_spares = std::atoi(arg(argc, argv, "--r-spares", "2").c_str());
     max_new = std::atoi(arg(argc, argv, "--r-max-new", "64").c_str());
+    call_limit_ms =
+        1000.0 * std::atof(arg(argc, argv, "--r-call-limit-s", "60").c_str());
     std::string const model = arg(argc, argv, "--r-model", "");
     std::string const fixtures = arg(argc, argv, "--r-sessions", "");
     std::set<int> const cpu_set =

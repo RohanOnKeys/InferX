@@ -7,7 +7,9 @@
 # CASE: stay, snapshot or move (step 4), or <failure>_<method> (step 5).
 # Environment: MODEL, SESSIONS, REF (directory with reference.txt); optional
 # ENGINES (2), SPARES (2), HPX_THREADS (3 per process), COMPUTE (6 compute
-# threads per engine, one of them an HPX worker), STOP_MS (200, F4).
+# threads per engine, one of them an HPX worker), STOP_MS (200, F4),
+# CALL_LIMIT_S (60, the longest wait for one call to an engine), COORD_TIMEOUT_S
+# (300, the whole run).
 #
 # Starts root, engines, spares and the coordinator, each on its own cores;
 # injects the failure of the case; waits for the coordinator; ends the rest. Every wait is bounded. Follows
@@ -38,6 +40,7 @@ PIDS=()
 RP=
 ARGS=(--r-dir "$D" --r-case "$CASE" --r-run "$RUN" --r-engines "$ENGINES"
   --r-spares "$SPARES" --r-model "$MODEL" --r-sessions "$SESSIONS" --r-ref "$REF"
+  --r-call-limit-s "${CALL_LIMIT_S:-60}"
   --hpx:bind=none --hpx:ignore-batch-env --hpx:threads="$HPX_THREADS")
 
 start() {   # start <name> <role> <index> <cpus> [options]; sets LAST
@@ -58,7 +61,7 @@ start_ready() {   # start_ready <name> <ready file> <start arguments>
   shift 2
   for _ in 1 2 3; do
     start "$name" "$@"
-    for _ in $(seq 1200); do
+    for _ in $(seq 6000); do   # 300 s: a large model can load slowly
       [ -f "$rf" ] && return 0
       kill -0 "$LAST" 2>/dev/null || break
       sleep 0.05
