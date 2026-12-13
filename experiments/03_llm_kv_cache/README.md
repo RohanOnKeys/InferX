@@ -305,7 +305,7 @@ A run passes a gate when:
 | G1 | every session equals the reference, or was recovered by recompute and first differs at a near-tie (gap of at most 0.5 logits, [plan section 9.5](../../docs/plan.md#95-recovery)); every other difference fails it |
 | G2 | no token arrives at the wrong index |
 | G3 | no token of the old owner is delivered after the move; in F3 the resumed engine must also have sent at least one, which is refused |
-| G4a | every session finishes; every call has a 60 s limit |
+| G4a | every session finishes; every call has a 60 s limit (`CALL_LIMIT_S`; step 6 uses 300 s) |
 | G5 | exactly the sessions of the killed or frozen engines are recovered, none before the failure, and none in F0 and F4 |
 
 ```bash
