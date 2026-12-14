@@ -32,7 +32,8 @@ Step 3: C3 passes in 30 of 30 runs; C4 passes on the recompute sessions of step 
 ([C5 results](#c5-results)). Step 5, the failure matrix, ran on one node: recovery works in every
 case, and G1 fails only in F6, where the latest snapshot is lost ([step 5 results](#step-5-results)).
 Step 6 ran on SmolLM2: snapshot recovery is faster at every length tested, and snapshots cost at
-most 2.4 percent ([step 6 results](#step-6-results)). Write-up of steps 1 to 6:
+most 2.4 percent; on Gemma 3 4B too, with R2 up to 25 times faster to resume
+([step 6 results](#step-6-results)). Write-up of steps 1 to 6:
 [`docs/results/stage3.md`](../../docs/results/stage3.md).
 Design:
 [plan section 9](../../docs/plan.md#9-stage-3-llm-runtime-with-a-resident-kv-cache).
@@ -431,6 +432,42 @@ seeing the loss to the next token, total from the kill to the next token.
   cluster, while the reference plays one session at a time; not proven. Without the note, the
   failure-free runs of steps 4 and 5 matched in every session. Step 6 measures time and cost, so it
   does not compare tokens.
+
+#### Gemma 3 4B
+
+Jobs 238937 (notes of 0 to 256 tokens) and 238938 (512 and 1024), 10 runs per case and length, run
+one after the other on medusa00 (smoke run: 238899, 2 runs, on medusa02). Gemma 3 4B Instruct, q8_0,
+from [ggml-org/gemma-3-4b-it-GGUF](https://huggingface.co/ggml-org/gemma-3-4b-it-GGUF). Call limit
+300 s. All 200 runs ended with G2 to G5 passing.
+
+| Note (tokens) | Session at recovery | R1 resume | R2 resume | R2 / R1 | R1 total | R2 total |
+| --- | --- | --- | --- | --- | --- | --- |
+| 0 | 112 | 3804 ms | 1182 ms | 0.31 | 5028 ms | 2525 ms |
+| 128 | 240 | 7960 ms | 1146 ms | 0.14 | 9119 ms | 2521 ms |
+| 256 | 368 | 12121 ms | 1217 ms | 0.10 | 13373 ms | 2576 ms |
+| 512 | 624 | 20997 ms | 1262 ms | 0.06 | 22253 ms | 2613 ms |
+| 1024 | 1136 | 39210 ms | 1394 ms | 0.04 | 40541 ms | 2795 ms |
+
+| Note (tokens) | Tokens/s, no snapshots | Tokens/s, snapshots | Cost | Snapshot | Export | Send |
+| --- | --- | --- | --- | --- | --- | --- |
+| 0 | 14.9 | 15.1 | -1.0 % | 16.92 MB | 11.9 ms | 15.6 ms |
+| 128 | 13.6 | 13.5 | 1.1 % | 30.99 MB | 27.3 ms | 42.1 ms |
+| 256 | 12.4 | 12.5 | -0.4 % | 52.58 MB | 42.7 ms | 72.1 ms |
+| 512 | 10.1 | 10.1 | 0.0 % | 88.24 MB | 73.1 ms | 123.5 ms |
+| 1024 | 7.4 | 7.4 | 0.0 % | 159.56 MB | 110.4 ms | 212.5 ms |
+
+- **Recompute costs about 35 ms per token of session on Gemma 3 4B,** 7.7 times SmolLM2's 4.5 ms.
+  R2 prefills about 28 tokens and resumes in 1.15 to 1.39 s at every length, so it takes 0.31 to
+  0.04 of R1's time. From the kill to the next token, a session of 1136 tokens was back after 2.8 s
+  with R2 and 40.5 s with R1.
+- **H10 and H11 hold for Gemma 3 4B too:** R2 is faster at every length, and snapshots cost -1.0 to
+  1.1 percent of tokens per second, with 139 KB per token, 3.4 times SmolLM2's, up to 160 MB.
+- **The smoke run (job 238899, 2 runs, on medusa02) showed 11.2 percent at 128 tokens,** over the
+  limit; the full run, with 10 runs, shows 1.1 percent there. Throughput on medusa02 was also higher
+  than on medusa00 (19.4 against 14.9 tokens per second without the note), so runs on different
+  nodes are not compared.
+- **Without the note, 20 of 160 sessions differ from the reference,** against 10 of 160 on SmolLM2;
+  which of them were recovered is not broken down here.
 
 ## Question
 

@@ -24,12 +24,12 @@ Codes used in this document (full list: [plan, codes](../plan.md#codes)):
 | H10 | R2 recovers a session faster than R1 beyond some session length |
 | H11 | one snapshot per turn costs little next to decoding |
 
-**Date:** 2026-12-07 to 2026-12-10. **Cluster:** Rostam, partition `medusa`, node medusa00, one
+**Date:** 2026-12-07 to 2026-12-14. **Cluster:** Rostam, partition `medusa`, node medusa00, one
 node. **HPX:** master `161df7fc6a85baa20b915894d4d07c83186cccbc`. **Engine:** `llama-hpx-engine`
 from [byekrang/llama.cpp](https://github.com/byekrang/llama.cpp) at `d6a73699`, with session export
 and import added on branch `inferx-session-state` of
-[RohanOnKeys/llama.cpp](https://github.com/RohanOnKeys/llama.cpp), commit `d8593207`. **Model:**
-SmolLM2-360M-Instruct, q8_0. **Plan:** [`docs/plan.md`](../plan.md) section 9.
+[RohanOnKeys/llama.cpp](https://github.com/RohanOnKeys/llama.cpp), commit `d8593207`. **Models:**
+SmolLM2-360M-Instruct, q8_0; Gemma 3 4B Instruct, q8_0, for the session length sweep. **Plan:** [`docs/plan.md`](../plan.md) section 9.
 
 Code: [`experiments/03_llm_kv_cache/`](../../experiments/03_llm_kv_cache/) (`session_cluster.cpp`,
 `run_cluster.sh`, `step5.sbatch`, `step6.sbatch` for the results below; `session_reference.cpp`,
@@ -37,9 +37,9 @@ Code: [`experiments/03_llm_kv_cache/`](../../experiments/03_llm_kv_cache/) (`ses
 with every table: [stage 3 README](../../experiments/03_llm_kv_cache/README.md). Earlier results:
 [`stage1.md`](stage1.md), [`stage2.md`](stage2.md).
 
-This write-up covers steps 1 to 6 of the test sequence (plan section 9.11) on one node with
-SmolLM2. The same matrix on Gemma at two sizes (step 7) and across three nodes (step 8) is not run
-yet.
+This write-up covers steps 1 to 6 of the test sequence (plan section 9.11) on one node: all of them
+with SmolLM2, and step 6 also with Gemma 3 4B. The failure matrix on Gemma (step 7) and across three
+nodes (step 8) is not run yet.
 
 ## Summary
 
@@ -60,8 +60,12 @@ yet.
 * **Snapshots make recovery faster, more so for long sessions (H10).** From the coordinator seeing
   the loss to the next token, R2 took 154 to 330 ms and R1 445 ms to 5.0 s, for sessions of 113 to
   1138 tokens: 0.35 to 0.07 of R1's time. R1 costs about 4.5 ms per token of session (job 236967).
+* **On Gemma 3 4B the difference is larger.** R1 costs about 35 ms per token, so a session of 1136
+  tokens took 39.2 s to resume by recompute and 1.4 s from its snapshot, 0.04 of R1's time. From the
+  kill to the next token: 40.5 s against 2.8 s (jobs 238937, 238938).
 * **Snapshots after every turn cost almost nothing (H11):** -2.3 to 2.4 percent of tokens per
-  second at every length, with snapshots of 40.9 KB per token, up to 47 MB.
+  second at every length, with snapshots of 40.9 KB per token, up to 47 MB. On Gemma 3 4B: -1.0 to
+  1.1 percent, with 139 KB per token, up to 160 MB.
 * **Detection is most of the recovery time:** 0.9 to 2.2 s at a 500 ms poll timeout. From kill to
   the next token, a session of 1138 tokens was back after 1.8 s with R2 and 6.3 s with R1.
 * **Long sessions are not reproducible token for token under shared batches.** With a note of 128
@@ -95,6 +99,8 @@ yet.
 | 231268, 231269 | `818da26` | C5, engines on separate localities: smoke and 30 runs per case |
 | 231304, 231309 | `96ef648` | step 5, failure matrix: smoke and 30 runs per case |
 | 236961, 236967 | `1bd1742` | step 6, session length and snapshot cost: smoke and 10 runs per case and length |
+| 238899 | `3699dc2` | step 6 on Gemma 3 4B, smoke, on medusa02 |
+| 238937, 238938 | `3699dc2` | step 6 on Gemma 3 4B, 10 runs per case and length: notes of 0 to 256 tokens, then 512 and 1024 |
 
 ## Setup checks (C1 to C5)
 
@@ -191,6 +197,40 @@ Failure-free throughput, F0 without and with a snapshot after every turn:
   each snapshot goes straight from the owner to the spare that would take over, and costs at most
   2.4 percent.
 
+### Gemma 3 4B (jobs 238937 and 238938, 10 runs per case and length)
+
+The same sweep with Gemma 3 4B Instruct (q8_0), call limit 300 s. All 200 runs ended with G2 to G5
+passing.
+
+| Note (tokens) | Session at recovery | R1 resume | R2 resume | R2 / R1 | R1 total | R2 total |
+| --- | --- | --- | --- | --- | --- | --- |
+| 0 | 112 | 3804 ms | 1182 ms | 0.31 | 5028 ms | 2525 ms |
+| 128 | 240 | 7960 ms | 1146 ms | 0.14 | 9119 ms | 2521 ms |
+| 256 | 368 | 12121 ms | 1217 ms | 0.10 | 13373 ms | 2576 ms |
+| 512 | 624 | 20997 ms | 1262 ms | 0.06 | 22253 ms | 2613 ms |
+| 1024 | 1136 | 39210 ms | 1394 ms | 0.04 | 40541 ms | 2795 ms |
+
+| Note (tokens) | Tokens/s, no snapshots | Tokens/s, snapshots | Cost | Snapshot | Export | Send |
+| --- | --- | --- | --- | --- | --- | --- |
+| 0 | 14.9 | 15.1 | -1.0 % | 16.92 MB | 11.9 ms | 15.6 ms |
+| 128 | 13.6 | 13.5 | 1.1 % | 30.99 MB | 27.3 ms | 42.1 ms |
+| 256 | 12.4 | 12.5 | -0.4 % | 52.58 MB | 42.7 ms | 72.1 ms |
+| 512 | 10.1 | 10.1 | 0.0 % | 88.24 MB | 73.1 ms | 123.5 ms |
+| 1024 | 7.4 | 7.4 | 0.0 % | 159.56 MB | 110.4 ms | 212.5 ms |
+
+* **Recompute costs about 35 ms per token of session on Gemma 3 4B,** 7.7 times SmolLM2's 4.5 ms.
+  R2 prefills about 28 tokens and resumes in 1.15 to 1.39 s at every length, so it takes 0.31 to
+  0.04 of R1's time. From the kill to the next token, a session of 1136 tokens was back after 2.8 s
+  with R2 and 40.5 s with R1.
+* **H10 and H11 hold for Gemma 3 4B too:** R2 is faster at every length, and snapshots cost -1.0 to
+  1.1 percent of tokens per second, with 139 KB per token, 3.4 times SmolLM2's, up to 160 MB.
+* **The smoke run (job 238899, 2 runs, on medusa02) showed 11.2 percent at 128 tokens,** over the
+  limit; the full run, with 10 runs, shows 1.1 percent there. Throughput on medusa02 was also higher
+  than on medusa00 (19.4 against 14.9 tokens per second without the note), so runs on different
+  nodes are not compared.
+* **Without the note, 20 of 160 sessions differ from the reference,** against 10 of 160 on SmolLM2;
+  which of them were recovered is not broken down here.
+
 ## Found on the way
 
 * **`hpx::get_num_worker_threads()` counts every connected locality.** In a distributed run it
@@ -213,7 +253,7 @@ Failure-free throughput, F0 without and with a snapshot after every turn:
 ## Claims and non-claims
 
 Claims, from jobs 231309 and 236967 on HPX `161df7fc6`, one node, SmolLM2-360M (q8_0), poll timeout
-500 ms:
+500 ms, and jobs 238937 and 238938 with Gemma 3 4B (q8_0) for the last one:
 
 * With owner epochs, per-token delivery checks and spare engines, every session finished after its
   engine was killed between turns, mid-turn, while saving, together with its neighbour, or frozen
@@ -225,12 +265,13 @@ Claims, from jobs 231309 and 236967 on HPX `161df7fc6`, one node, SmolLM2-360M (
 * R2 with its latest snapshot gave the reference tokens in 300 of 300 recovered sessions; R1 in 95
   of 300, the rest differing at near-ties.
 * For sessions of 113 to 1138 tokens, R2 resumed in 0.35 to 0.07 of R1's time, and snapshots after
-  every turn cost at most 2.4 percent of tokens per second.
+  every turn cost at most 2.4 percent of tokens per second. On Gemma 3 4B, 0.31 to 0.04 of R1's time,
+  at most 1.1 percent.
 
 Not claimed:
 
-* Any result on another model, across nodes, at other sizes or with another poll timeout. Gemma
-  (step 7) and three nodes (step 8) are not run yet.
+* The failure matrix on any model but SmolLM2, any result across nodes, at other sizes or with
+  another poll timeout. Gemma in the matrix (step 7) and three nodes (step 8) are not run yet.
 * That snapshot recovery is exact when the latest snapshot is lost (F6).
 * That sessions sharing batches are reproducible token for token at the lengths of step 6.
 * Recovery from a second failure in the same session; every session was recovered at most once.
@@ -239,5 +280,4 @@ Not claimed:
 
 ## Next step
 
-The same sweep and failure matrix on Gemma 3 at 1B and 4B (plan steps 6 and 7), then the matrix
-across three nodes (step 8).
+The failure matrix on Gemma 3 4B (plan step 7), then across three nodes (step 8).
