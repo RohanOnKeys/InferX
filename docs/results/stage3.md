@@ -24,12 +24,13 @@ Codes used in this document (full list: [plan, codes](../plan.md#codes)):
 | H10 | R2 recovers a session faster than R1 beyond some session length |
 | H11 | one snapshot per turn costs little next to decoding |
 
-**Date:** 2026-12-07 to 2026-12-14. **Cluster:** Rostam, partition `medusa`, node medusa00, one
-node. **HPX:** master `161df7fc6a85baa20b915894d4d07c83186cccbc`. **Engine:** `llama-hpx-engine`
+**Date:** 2026-12-07 to 2026-12-15. **Cluster:** Rostam, partition `medusa`, one node per job:
+medusa00, and medusa02 for jobs 238899, 239137 and 239637. **HPX:** master `161df7fc6a85baa20b915894d4d07c83186cccbc`. **Engine:** `llama-hpx-engine`
 from [byekrang/llama.cpp](https://github.com/byekrang/llama.cpp) at `d6a73699`, with session export
 and import added on branch `inferx-session-state` of
 [RohanOnKeys/llama.cpp](https://github.com/RohanOnKeys/llama.cpp), commit `d8593207`. **Models:**
-SmolLM2-360M-Instruct, q8_0; Gemma 3 4B Instruct, q8_0, for the session length sweep. **Plan:** [`docs/plan.md`](../plan.md) section 9.
+SmolLM2-360M-Instruct, q8_0, and Gemma 3 4B Instruct, q8_0. **Plan:** [`docs/plan.md`](../plan.md)
+section 9.
 
 Code: [`experiments/03_llm_kv_cache/`](../../experiments/03_llm_kv_cache/) (`session_cluster.cpp`,
 `run_cluster.sh`, `step5.sbatch`, `step6.sbatch` for the results below; `session_reference.cpp`,
@@ -37,26 +38,28 @@ Code: [`experiments/03_llm_kv_cache/`](../../experiments/03_llm_kv_cache/) (`ses
 with every table: [stage 3 README](../../experiments/03_llm_kv_cache/README.md). Earlier results:
 [`stage1.md`](stage1.md), [`stage2.md`](stage2.md).
 
-This write-up covers steps 1 to 6 of the test sequence (plan section 9.11) on one node: all of them
-with SmolLM2, and step 6 also with Gemma 3 4B. The failure matrix on Gemma (step 7) and across three
-nodes (step 8) is not run yet.
+This write-up covers steps 1 to 7 of the test sequence (plan section 9.11), all on one node. The
+setup checks use SmolLM2; the failure matrix and the session length sweep use both models. Stage 3
+ends here: a second Gemma size and the matrix across three nodes (step 8) are future work.
 
 ## Summary
 
-* **Every session survived the loss of its engine.** In 389 runs of the failure matrix, sessions
-  continued on a spare engine after their engine was killed between turns, killed mid-turn, killed
-  while saving, frozen until fenced, or killed together with its neighbour. No token was delivered
-  twice or out of order, and every recovery came from HPX admission and only for the engines the
-  harness took away (job 231309).
-* **A zombie cannot reach the client (H9).** In all 60 F3 runs, the frozen engine resumed after the
-  fence and sent tokens for its 120 sessions under the old owner epoch; every one was refused.
+* **Every session survived the loss of its engine, on both models.** In 389 runs of the failure
+  matrix on SmolLM2 and 390 on Gemma 3 4B, sessions continued on a spare engine after their engine
+  was killed between turns, killed mid-turn, killed while saving, frozen until fenced, or killed
+  together with its neighbour. No token was delivered twice or out of order, and every recovery came
+  from HPX admission and only for the engines the harness took away (jobs 231309, 239637).
+* **A zombie cannot reach the client (H9).** In all 60 F3 runs on each model, the frozen engine
+  resumed after the fence and sent tokens for its 120 sessions under the old owner epoch; every one
+  was refused.
 * **Snapshots give the same tokens, recompute mostly does not (H8).** With its latest snapshot, R2
-  continued 300 of 300 recovered sessions with exactly the reference tokens. R1 did so in 95 of 300;
-  the other 205 first differ where two tokens were within 0.264 logits, under the near-tie limit of
-  0.5 fixed before the run.
+  continued 300 of 300 recovered sessions with exactly the reference tokens on each model. R1 did so
+  in 95 of 300 on SmolLM2 and 16 of 300 on Gemma 3 4B; the others first differ where two tokens were
+  within 0.264 and 0.399 logits, under the near-tie limit of 0.5 fixed before the runs.
 * **The one failing gate is F6.** When the engine dies while saving, the spare imports the snapshot
-  before and prefills a whole turn, and 20 of 60 sessions differ at a near-tie. The rule allows that
-  only after recompute, so G1 fails in 15 of 30 F6 runs.
+  before and prefills a whole turn, and sessions differ at a near-tie: 20 of 60 on SmolLM2, 55 of 60
+  on Gemma 3 4B. The rule allows that only after recompute, so G1 fails in 15 and in 30 of 30 F6
+  runs.
 * **Snapshots make recovery faster, more so for long sessions (H10).** From the coordinator seeing
   the loss to the next token, R2 took 154 to 330 ms and R1 445 ms to 5.0 s, for sessions of 113 to
   1138 tokens: 0.35 to 0.07 of R1's time. R1 costs about 4.5 ms per token of session (job 236967).
@@ -67,7 +70,8 @@ nodes (step 8) is not run yet.
   second at every length, with snapshots of 40.9 KB per token, up to 47 MB. On Gemma 3 4B: -1.0 to
   1.1 percent, with 139 KB per token, up to 160 MB.
 * **Detection is most of the recovery time:** 0.9 to 2.2 s at a 500 ms poll timeout. From kill to
-  the next token, a session of 1138 tokens was back after 1.8 s with R2 and 6.3 s with R1.
+  the next token, a session of 1138 tokens was back after 1.8 s with R2 and 6.3 s with R1. On Gemma
+  3 4B detection takes the same time, but recompute takes longer than detection.
 * **Long sessions are not reproducible token for token under shared batches.** With a note of 128
   or more tokens in front of each session, even failure-free runs differ from the one-session-at-a-
   time reference, at points that change from run to run. The likely cause is batch sharing; not
@@ -101,6 +105,7 @@ nodes (step 8) is not run yet.
 | 236961, 236967 | `1bd1742` | step 6, session length and snapshot cost: smoke and 10 runs per case and length |
 | 238899 | `3699dc2` | step 6 on Gemma 3 4B, smoke, on medusa02 |
 | 238937, 238938 | `3699dc2` | step 6 on Gemma 3 4B, 10 runs per case and length: notes of 0 to 256 tokens, then 512 and 1024 |
+| 239137, 239637 | `2147d36` | step 7, failure matrix on Gemma 3 4B: smoke and 30 runs per case, on medusa02 |
 
 ## Setup checks (C1 to C5)
 
@@ -112,7 +117,7 @@ nodes (step 8) is not run yet.
 | C4: a session recomputed on a fresh engine differs only at a near-tie | 231309 | passes on the 205 differing recomputed sessions of step 5, at 23 distinct points, largest gap 0.264 |
 | C5: with engines on separate localities and no failure, every token is delivered once and in order | 231269 | 30 of 30 runs in each of 3 cases, 22320 of 22320 tokens per case; snapshots over HPX 6.83 ms to export, 4.55 ms to send; a planned move 2.08 ms; old owners refused 120 of 120 |
 
-## Failure matrix (job 231309, 30 runs per case)
+## Failure matrix on SmolLM2 (job 231309, 30 runs per case)
 
 ### Gates
 
@@ -164,6 +169,35 @@ from there to the next token delivered. Total: from the signal to that token.
   cause is the long prefill, not the snapshot itself.
 * **The near-tie limit** of 0.5 logits was fixed before step 5 ran, from the largest gap known then
   (0.164, in C4).
+
+## Failure matrix on Gemma 3 4B (job 239637, 30 runs per case)
+
+All 390 runs started and ended. Times are medians in ms, with the same meaning as above.
+
+| Case | G1 | G2 to G5 | Sessions recovered | Equal to the reference | Tokens prefilled | Detect | Resume | Total |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| F0_R1 | 30/30 | 30/30 | 0 | 120/120 | | | | |
+| F0_R2 | 30/30 | 30/30 | 0 | 120/120 | | | | |
+| F1_R1 | 30/30 | 30/30 | 60 | 60/120 | 103 | 1309 | 3522 | 4879 |
+| F1_R2 | 30/30 | 30/30 | 60 | 120/120 | 20 | 1313 | 850 | 2118 |
+| F2_R1 | 30/30 | 30/30 | 60 | 62/120 | 122 | 1335 | 3973 | 5275 |
+| F2_R2 | 30/30 | 30/30 | 60 | 120/120 | 38 | 1313 | 1320 | 2743 |
+| F3_R1 | 30/30 | 30/30 | 60 | 62/120 | 122 | 1307 | 4988 | 6120 |
+| F3_R2 | 30/30 | 30/30 | 60 | 120/120 | 38 | 1268 | 1336 | 2639 |
+| F4_R1 | 30/30 | 30/30 | 0 | 120/120 | | | | |
+| F4_R2 | 30/30 | 30/30 | 0 | 120/120 | | | | |
+| F6_R2 | 0/30 | 30/30 | 60 | 65/120 | 99 | 1317 | 2628 | 3955 |
+| F7_R1 | 30/30 | 30/30 | 120 | 12/120 | 120 | 1298 | 3827 | 5242 |
+| F7_R2 | 30/30 | 30/30 | 120 | 120/120 | 37 | 1352 | 1198 | 2686 |
+
+* **The outcome is the same as on SmolLM2:** G2 to G5 pass in every run, all 660 losses were seen
+  through `check_admission`, the resumed engine's tokens were refused in 120 of 120 sessions of F3,
+  and G1 fails only in F6.
+* **R2 with its latest snapshot:** 300 of 300 recovered sessions equal the reference.
+* **R1:** 16 of 300 equal the reference, against 95 on SmolLM2. The other 284 first differ at 21
+  distinct points, with gaps of at most 0.399 logits.
+* **F6:** 55 of 60 recovered sessions differ, at 3 points, with gaps of 0.117 to 0.262. Recompute
+  differs at 2 of the 3 with the same gaps.
 
 ## Session length and snapshot cost (job 236967, 10 runs per case and length)
 
@@ -252,32 +286,37 @@ passing.
 
 ## Claims and non-claims
 
-Claims, from jobs 231309 and 236967 on HPX `161df7fc6`, one node, SmolLM2-360M (q8_0), poll timeout
-500 ms, and jobs 238937 and 238938 with Gemma 3 4B (q8_0) for the last one:
+Claims, on HPX `161df7fc6`, one node, poll timeout 500 ms, with SmolLM2-360M (q8_0; jobs 231309 and
+236967) and Gemma 3 4B (q8_0; jobs 239637, 238937 and 238938):
 
 * With owner epochs, per-token delivery checks and spare engines, every session finished after its
   engine was killed between turns, mid-turn, while saving, together with its neighbour, or frozen
-  until fenced, in all 389 runs that started. No token was delivered twice or out of order.
+  until fenced, in all 389 runs that started on SmolLM2 and all 390 on Gemma 3 4B. No token was
+  delivered twice or out of order.
 * No token from a fenced owner epoch reached the client; in F3 the resumed engine's tokens were
-  refused in 120 of 120 sessions.
+  refused in 120 of 120 sessions on each model.
 * Every recovery came from `check_admission`, and only for the engines that were killed or frozen; a
   200 ms freeze moved no session.
-* R2 with its latest snapshot gave the reference tokens in 300 of 300 recovered sessions; R1 in 95
-  of 300, the rest differing at near-ties.
+* R2 with its latest snapshot gave the reference tokens in 300 of 300 recovered sessions on each
+  model; R1 in 95 of 300 on SmolLM2 and 16 of 300 on Gemma 3 4B, the rest differing at near-ties.
 * For sessions of 113 to 1138 tokens, R2 resumed in 0.35 to 0.07 of R1's time, and snapshots after
   every turn cost at most 2.4 percent of tokens per second. On Gemma 3 4B, 0.31 to 0.04 of R1's time,
   at most 1.1 percent.
 
 Not claimed:
 
-* The failure matrix on any model but SmolLM2, any result across nodes, at other sizes or with
-  another poll timeout. Gemma in the matrix (step 7) and three nodes (step 8) are not run yet.
+* Any result for the LLM runtime across nodes, on other models, at other sizes or with another poll
+  timeout. Stage 2 covers recovery across three nodes, with the stencil.
 * That snapshot recovery is exact when the latest snapshot is lost (F6).
 * That sessions sharing batches are reproducible token for token at the lengths of step 6.
 * Recovery from a second failure in the same session; every session was recovered at most once.
 * That the near-tie differences come from the change in batch shape; it is the likely cause, not
   proven.
 
-## Next step
+## Future work
 
-The failure matrix on Gemma 3 4B (plan step 7), then across three nodes (step 8).
+* The failure matrix across three nodes (plan step 8) and a second Gemma size.
+* An exact recovery when the latest snapshot is lost: for example decoding the missing tokens one by
+  one, as the lost engine did, in place of one long prefill. Not tried.
+* Faster detection: it is about half of R2's recovery time on Gemma 3 4B and most of it on SmolLM2.
+* Octo-Tiger (stage 4).

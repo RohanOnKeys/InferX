@@ -32,10 +32,10 @@ Step 3: C3 passes in 30 of 30 runs; C4 passes on the recompute sessions of step 
 ([C5 results](#c5-results)). Step 5, the failure matrix, ran on one node: recovery works in every
 case, and G1 fails only in F6, where the latest snapshot is lost ([step 5 results](#step-5-results)).
 Step 6 ran on SmolLM2: snapshot recovery is faster at every length tested, and snapshots cost at
-most 2.4 percent; on Gemma 3 4B too, with R2 up to 25 times faster to resume
-([step 6 results](#step-6-results)). Write-up of steps 1 to 6:
-[`docs/results/stage3.md`](../../docs/results/stage3.md).
-Design:
+most 2.4 percent; on Gemma 3 4B too, with R2 up to 28 times faster to resume
+([step 6 results](#step-6-results)). Step 7, the failure matrix on Gemma 3 4B, has the same outcome
+as step 5 ([step 7 results](#step-7-results)). Stage 3 is done on one node; step 8 is future work.
+Write-up: [`docs/results/stage3.md`](../../docs/results/stage3.md). Design:
 [plan section 9](../../docs/plan.md#9-stage-3-llm-runtime-with-a-resident-kv-cache).
 HPX: master `161df7fc6`. Engine: `llama-hpx-engine` from
 [byekrang/llama.cpp](https://github.com/byekrang/llama.cpp), branch `hpx-run-level-analyzer`, at a
@@ -469,6 +469,32 @@ from [ggml-org/gemma-3-4b-it-GGUF](https://huggingface.co/ggml-org/gemma-3-4b-it
 - **Without the note, 20 of 160 sessions differ from the reference,** against 10 of 160 on SmolLM2;
   which of them were recovered is not broken down here.
 
+## Step 7: the failure matrix on Gemma 3 4B
+
+The same job as step 5 with another model:
+
+```bash
+. bench/setup/rostam_env.sh
+MODEL=/work/rohan/models/gemma-3-4b-it-Q8_0.gguf sbatch experiments/03_llm_kv_cache/step5.sbatch
+MODEL=/work/rohan/models/gemma-3-4b-it-Q8_0.gguf RUNS=30 sbatch --time=12:00:00 experiments/03_llm_kv_cache/step5.sbatch
+```
+
+### Step 7 results
+
+Job 239637, 30 runs per case, 5 h 57 min (smoke run: 239137, 2 runs per case, 27 min), both on
+medusa02. Table with the gates and times of every case:
+[write-up](../../docs/results/stage3.md#failure-matrix-on-gemma-3-4b-job-239637-30-runs-per-case).
+
+- **Same outcome as SmolLM2:** all 390 runs ended, G2 to G5 pass in every run, and G1 fails only in
+  F6.
+- **Snapshot (R2) gives the reference tokens** in all 300 recovered sessions of F1, F2, F3 and F7.
+  Recompute (R1) gives them in 16 of 300, against 95 on SmolLM2. The other 284 first differ at 21
+  distinct points, all near-ties, the largest gap being 0.399 logits.
+- **H9 holds:** the resumed engine's tokens were refused in 120 of 120 sessions of F3.
+- **F6** fails G1 in all 30 runs: 55 of 60 recovered sessions differ, at 3 near-tie points.
+- **Recovery in F2:** 2.7 s from the kill to the next token with R2, 5.3 s with R1 (medians).
+  Detection takes 1.3 s of both, as on SmolLM2.
+
 ## Question
 
 When the locality that holds a session's KV cache dies or freezes, can a spare engine take the
@@ -488,8 +514,8 @@ Each step starts only when the one before it passes; every full run follows a 2-
 | 4 | C5: engines on separate localities, F0 | SmolLM2 | one node | C5, 30 runs |
 | 5 | Failure matrix: F0 to F4 and F7 with R1 and R2, F6 with R2 | SmolLM2 | one node | G1 to G5, 30 trials each |
 | 6 | Crossover and cost: session length swept; tokens per second with and without snapshots | SmolLM2, then Gemma at two sizes | one node | H10, H11 measured |
-| 7 | Failure matrix on the measured models | Gemma at two sizes | one node | G1 to G5, 30 trials each |
-| 8 | Failure matrix across three nodes | Gemma, the smaller size | three nodes | G1 to G5, 30 trials each |
+| 7 | Failure matrix on Gemma | Gemma 3 4B | one node | G1 to G5, 30 trials each |
+| 8 | Failure matrix across three nodes (future work) | Gemma | three nodes | G1 to G5, 30 trials each |
 
 C3 checks the premise of R2 and C4 the premise of the near-tie rule for R1, before any failure
 depends on them. A C3 failure stops the stage until it is understood.
