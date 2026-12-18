@@ -60,8 +60,8 @@ Stages 3 and 4 each build on stage 2. The LLM runtime comes first.
 
 ## Known HPX gaps that shape the design
 
-Two items found during langX are still open upstream
-([hpx#7834](https://github.com/TheHPXProject/hpx/issues/7834)) and affect stateful recovery:
+Two items found during langX are 
+([hpx#7834](https://github.com/TheHPXProject/hpx/issues/7834)) y:
 
 * A dispatch in flight to a killed locality never completes. InferX abandons such calls once HPX
   reports the target fenced.
@@ -74,13 +74,15 @@ Found in InferX:
   that connects afterwards ([hpx#8251](https://github.com/TheHPXProject/hpx/issues/8251)). InferX
   starts spare localities before any failure and removes no locality during a run.
 * `hpx::post` to a locality that has just died terminated the sending process. InferX sends with
-  `hpx::async` and drops the future.
+  `hpx::async` and drops the future. (fix merging soon :D )
 
 ## Status
 
-Stage 1 is done: [`docs/results/stage1.md`](docs/results/stage1.md). Stage 2, the stateful
+Stage 1 is done: [`docs/results/stage1.md`](docs/results/stage1.md). 
+Stage 2, the stateful
 stencil, is done on one node and across three nodes, with its cost measured:
-[`docs/results/stage2.md`](docs/results/stage2.md). Stage 3, the LLM runtime with a resident KV
+[`docs/results/stage2.md`](docs/results/stage2.md). 
+Stage 3, the LLM runtime with a resident KV
 cache, is done on one node with SmolLM2-360M and Gemma 3 4B:
 [`docs/results/stage3.md`](docs/results/stage3.md). Every session survived the loss of its engine,
 and a session restored from its latest snapshot continued with exactly the same tokens. Three nodes
