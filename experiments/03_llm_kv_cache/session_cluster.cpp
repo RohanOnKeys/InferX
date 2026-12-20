@@ -784,6 +784,7 @@ namespace {
     // all of them in the same state: first turn done and, with R2, stored.
     std::atomic<std::size_t> arrived{0};
     std::atomic<bool> released{false};
+    std::atomic<bool> snapshot_marked{false};
 
     void start_fault_turn_together(std::size_t s)
     {
@@ -1002,6 +1003,15 @@ namespace {
 
             if (method != "R2" || t + 1 == se.turns.size() || !resident)
                 continue;
+            // F6: the runner kills engine 0 shortly after its first snapshot
+            // of the second turn starts. The marker comes from the
+            // coordinator, which is on the runner's node; one written by the
+            // engine can appear late there when the engine is on another node.
+            if (failure == "F6" && owner == &engines[0] && t == fault_turn &&
+                !snapshot_marked.exchange(true))
+            {
+                put("snapshot.started");
+            }
             save_result sr;
             std::string source;
             reply const a = ask_host(
@@ -1141,7 +1151,8 @@ namespace {
             {
                 auto f = hpx::find_from_basename(
                     "/inferx/" + r + "/", static_cast<std::size_t>(i));
-                if (f.wait_for(std::chrono::seconds(120)) !=
+                // Engines on other nodes may take minutes to load a model.
+                if (f.wait_for(std::chrono::seconds(600)) !=
                     hpx::future_status::ready)
                 {
                     fail("no " + r + " " + std::to_string(i));

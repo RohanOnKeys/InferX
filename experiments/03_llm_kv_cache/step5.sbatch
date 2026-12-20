@@ -13,6 +13,7 @@
 # after sourcing bench/setup/rostam_env.sh:
 #   sbatch experiments/03_llm_kv_cache/step5.sbatch
 # Optional: RUNS (default 2, the smoke run; full run 30), CASES (default: all),
+# RUNNER (run_cluster.sh on one node, or run_cluster_nodes.sh with --nodes=3),
 # MODEL, ENGINE_SRC, ENGINE_COMMIT, and the process layout in run_cluster.sh
 # (ENGINES, SPARES, HPX_THREADS, COMPUTE).
 
@@ -27,10 +28,11 @@ ENGINE_COMMIT=${ENGINE_COMMIT:-d85932075cf6b3e256236dd1c69f72899088aed0}
 export MODEL=${MODEL:-/work/$USER/models/smollm2-360m-instruct-q8_0.gguf}
 export COMPUTE=${COMPUTE:-6}
 N=${RUNS:-2}
+RUNNER=${RUNNER:-run_cluster.sh}
 # F6 needs snapshots, so it has no R1 case.
 CASES=${CASES:-F0_R1 F0_R2 F1_R1 F1_R2 F2_R1 F2_R2 F3_R1 F3_R2 F4_R1 F4_R2 F6_R2 F7_R1 F7_R2}
 
-echo "=== identity: job=${SLURM_JOB_ID:-none} node=$(hostname) commit=$(git rev-parse --short HEAD) hpx_install=$HPX_INSTALL"
+echo "=== identity: job=${SLURM_JOB_ID:-none} node=$(hostname) nodes=${SLURM_JOB_NODELIST:-} runner=$RUNNER commit=$(git rev-parse --short HEAD) hpx_install=$HPX_INSTALL"
 echo "=== engine: src=$ENGINE_SRC head=$(git -C "$ENGINE_SRC" rev-parse HEAD 2>/dev/null) model=$MODEL runs=$N"
 [ "$(git -C "$ENGINE_SRC" rev-parse HEAD 2>/dev/null)" = "$ENGINE_COMMIT" ] \
   || { echo "ENGINE COMMIT MISMATCH: expected $ENGINE_COMMIT"; exit 10; }
@@ -59,7 +61,7 @@ rm -f "$REF"/*.kv
 
 for ((r = 0; r < N; r++)); do
   for c in $CASES; do
-    bash $E/run_cluster.sh "$PWD/$B/session_cluster" "$OUT" "$c" "$r" "$LOG" 2>> "$OUT/runner.err"
+    bash $E/"$RUNNER" "$PWD/$B/session_cluster" "$OUT" "$c" "$r" "$LOG" 2>> "$OUT/runner.err"
     echo "=== $(tail -n 1 "$LOG")"
   done
 done

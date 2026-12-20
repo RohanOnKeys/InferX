@@ -16,7 +16,8 @@
 #   sbatch experiments/03_llm_kv_cache/step6.sbatch
 # Optional: RUNS (default 2, the smoke run; full run 10), LENGTHS (default
 # "0 128 256 512 1024"), CASES (default "F0_R1 F0_R2 F2_R1 F2_R2"), MODEL,
-# ENGINE_SRC, ENGINE_COMMIT, and the process layout in run_cluster.sh.
+# ENGINE_SRC, ENGINE_COMMIT, RUNNER (run_cluster.sh on one node, or
+# run_cluster_nodes.sh with --nodes=3), and the process layout in run_cluster.sh.
 
 cd "${SLURM_SUBMIT_DIR:-$PWD}"
 . bench/setup/rostam_env.sh   # before set -u: Lmod is not -u safe
@@ -29,13 +30,14 @@ ENGINE_COMMIT=${ENGINE_COMMIT:-d85932075cf6b3e256236dd1c69f72899088aed0}
 export MODEL=${MODEL:-/work/$USER/models/smollm2-360m-instruct-q8_0.gguf}
 export COMPUTE=${COMPUTE:-6}
 N=${RUNS:-2}
+RUNNER=${RUNNER:-run_cluster.sh}
 LENGTHS=${LENGTHS:-0 128 256 512 1024}
 CASES=${CASES:-F0_R1 F0_R2 F2_R1 F2_R2}
 # Larger models take longer: recompute of two long sessions on a 4B model can
 # exceed the 60 s default for one call.
 export CALL_LIMIT_S=${CALL_LIMIT_S:-300} COORD_TIMEOUT_S=${COORD_TIMEOUT_S:-1800}
 
-echo "=== identity: job=${SLURM_JOB_ID:-none} node=$(hostname) commit=$(git rev-parse --short HEAD) hpx_install=$HPX_INSTALL"
+echo "=== identity: job=${SLURM_JOB_ID:-none} node=$(hostname) nodes=${SLURM_JOB_NODELIST:-} runner=$RUNNER commit=$(git rev-parse --short HEAD) hpx_install=$HPX_INSTALL"
 echo "=== engine: src=$ENGINE_SRC head=$(git -C "$ENGINE_SRC" rev-parse HEAD 2>/dev/null) model=$MODEL runs=$N lengths=$LENGTHS call_limit_s=$CALL_LIMIT_S"
 [ "$(git -C "$ENGINE_SRC" rev-parse HEAD 2>/dev/null)" = "$ENGINE_COMMIT" ] \
   || { echo "ENGINE COMMIT MISMATCH: expected $ENGINE_COMMIT"; exit 10; }
@@ -70,7 +72,7 @@ for ((r = 0; r < N; r++)); do
   for L in $LENGTHS; do
     for c in $CASES; do
       D=$OUT/L$L
-      SESSIONS=$D/sessions.txt REF=$D/reference bash $E/run_cluster.sh \
+      SESSIONS=$D/sessions.txt REF=$D/reference bash $E/"$RUNNER" \
         "$PWD/$B/session_cluster" "$D" "$c" "$r" "$D/run.log" 2>> "$OUT/runner.err"
       echo "=== L=$L $(tail -n 1 "$D/run.log")"
     done
