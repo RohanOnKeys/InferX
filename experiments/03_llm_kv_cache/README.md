@@ -521,7 +521,7 @@ what a turn added: a part with the session's tokens and KV state for the token p
 `[from, to)`, every layer, K and V. A fresh engine rebuilds the session from its parts, in order.
 
 The engine calls, on branch `inferx-session-ranges` of
-[RohanOnKeys/llama.cpp](https://github.com/RohanOnKeys/llama.cpp), commit `8b628da9`, one commit
+[RohanOnKeys/llama.cpp](https://github.com/RohanOnKeys/llama.cpp), commit `0d4578c1`, two commits
 on top of `inferx-session-state`:
 
 | Call | What |
@@ -565,7 +565,7 @@ Once, on the login node:
 ```bash
 cd /work/rohan/src/llama-hpx
 git fetch rohan inferx-session-ranges
-git worktree add --detach /work/rohan/src/llama-hpx-ranges 8b628da9bcee9c838469512122836bee15eab445
+git worktree add --detach /work/rohan/src/llama-hpx-ranges 0d4578c13cf69f3435d0ad0a8c8e4b29b27cc5c7
 ```
 
 Then, from the repository root:
