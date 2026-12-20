@@ -495,6 +495,24 @@ medusa02. Table with the gates and times of every case:
 - **Recovery in F2:** 2.7 s from the kill to the next token with R2, 5.3 s with R1 (medians).
   Detection takes 1.3 s of both, as on SmolLM2.
 
+## Across three nodes
+
+`run_cluster_nodes.sh` runs the same cases across three nodes of the allocation: root and coordinator
+on the first, both engines on the second, both spares on the third, so every token and every snapshot
+crosses the network. Remote processes start through `srun --overlap` and pick their port on their own
+node; failures go through a signal helper per engine started before the run; the runner waits only on
+markers written on its own node, because files written on another node can appear late. It has the
+same interface and output as `run_cluster.sh`, so `step5.sbatch` and `step6.sbatch` take it through
+`RUNNER`:
+
+```bash
+. bench/setup/rostam_env.sh
+RUNNER=run_cluster_nodes.sh MODEL=/work/rohan/models/gemma-3-4b-it-Q8_0.gguf \
+  sbatch --nodes=3 experiments/03_llm_kv_cache/step5.sbatch
+```
+
+Not run yet.
+
 ## Question
 
 When the locality that holds a session's KV cache dies or freezes, can a spare engine take the
