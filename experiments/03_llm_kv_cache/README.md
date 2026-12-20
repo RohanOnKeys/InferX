@@ -157,7 +157,8 @@ first new token.
 
 The engine needs `export_session` and `import_session`: branch `inferx-session-state` of
 [RohanOnKeys/llama.cpp](https://github.com/RohanOnKeys/llama.cpp), commit `d8593207`, one commit on
-top of the pinned one. It has its own checkout, so steps 1 and 2 keep theirs. Once, on the login
+top of the pinned one. It has its own checkout, so steps 1 and 2 keep theirs. Exporting and importing a
+session in parts, one per turn, is in [Session ranges](#session-ranges). Once, on the login
 node:
 
 ```bash
@@ -509,6 +510,70 @@ same interface and output as `run_cluster.sh`, so `step5.sbatch` and `step6.sbat
 . bench/setup/rostam_env.sh
 RUNNER=run_cluster_nodes.sh MODEL=/work/rohan/models/gemma-3-4b-it-Q8_0.gguf \
   sbatch --nodes=3 experiments/03_llm_kv_cache/step5.sbatch
+```
+
+Not run yet.
+
+## Session ranges
+
+A snapshot holds the whole session, so its size grows with every turn. Range export sends only
+what a turn added: a part with the session's tokens and KV state for the token positions
+`[from, to)`, every layer, K and V. A fresh engine rebuilds the session from its parts, in order.
+
+The engine calls, on branch `inferx-session-ranges` of
+[RohanOnKeys/llama.cpp](https://github.com/RohanOnKeys/llama.cpp), commit `8b628da9`, one commit
+on top of `inferx-session-state`:
+
+| Call | What |
+| --- | --- |
+| `export_range(session, from, to)` | one part for positions `[from, to)`; the session stays resident. `export_range(session, 0, n)` is the whole session. Refused: an empty range, `to` past the session's tokens, a session not resident |
+| `begin_import(session, header)` | start rebuilding a session from parts; `header` is that of one of its parts. Refused: a session already here, another model or KV layout |
+| `import_part(session, part)` | add the next part. After each accepted part the session is resident with all tokens so far |
+| `import_parts(session, parts)` | `begin_import` and every part in one call; all parts are checked before any is loaded |
+
+`export_session` and `import_session` stay as they were.
+
+A part is a header and a payload. The header holds the format version, the session id, `from` and
+`to`, a model id (a hash of the GGUF metadata), the KV layout (`n_layer`, `n_head_kv`, head
+dimensions of K and V, K and V types, whether V is stored transposed), a hash of the session's
+tokens before `from`, the payload size, and checksums of the payload and of the header. The payload
+holds the tokens of the range, then for each layer the K rows and the V values of those positions,
+copied unchanged from llama.cpp's KV cache. The byte layout is at the top of
+`tools/hpx-continuous-batch-gate/session_parts.h` on that branch.
+
+A part is refused, and the session in the importing engine stays exactly as it was, when it is for
+another session, model or KV layout; when it does not start where the session ends (a gap or an
+overlap) or does not continue the session's tokens; when its size or a checksum is wrong; when its
+format version is unknown; or when the session changed in the importing engine since the last part.
+
+Supported: models with one plain KV cache. Gemma 3 is refused for now: its sliding-window layers
+keep a second cache.
+
+`session_ranges.cpp` runs as two processes, like step 3. The donor plays every session and after
+every turn exports the part that turn added; it also checks that the parts so far merge into the
+whole range byte for byte, and records the size of the full snapshot for comparison. The spare,
+for every turn but the last, rebuilds every session from its parts up to that turn in a fresh engine
+(part by part, and in one call) and continues it; every continued session must equal the reference
+and must find its KV cache resident. It then rebuilds every session from all its parts and compares
+the state with the donor's, byte for byte, and checks the refusals: a missing part, parts out of
+order, a part of another session, a damaged, short or truncated part, an unknown version, the same
+part twice, another model, one call with a missing part, and `begin_import` for a session already
+there. The job first runs `llama-hpx-session-parts-test`, which checks the format without a model.
+
+Once, on the login node:
+
+```bash
+cd /work/rohan/src/llama-hpx
+git fetch rohan inferx-session-ranges
+git worktree add --detach /work/rohan/src/llama-hpx-ranges 8b628da9bcee9c838469512122836bee15eab445
+```
+
+Then, from the repository root:
+
+```bash
+. bench/setup/rostam_env.sh
+sbatch experiments/03_llm_kv_cache/ranges.sbatch            # smoke run, 2 runs
+RUNS=30 sbatch experiments/03_llm_kv_cache/ranges.sbatch    # full run
 ```
 
 Not run yet.

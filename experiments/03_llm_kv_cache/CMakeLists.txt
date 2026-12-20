@@ -23,9 +23,11 @@ add_subdirectory(${ENGINE_SRC} llama EXCLUDE_FROM_ALL)
 add_subdirectory(${ENGINE_SRC}/tools/hpx-continuous-batch-gate engine EXCLUDE_FROM_ALL)
 
 # session_handover and session_cluster need an engine with export_session and
-# import_session (branch inferx-session-state of RohanOnKeys/llama.cpp); build
-# by target.
-foreach(program session_reference session_handover session_cluster logit_gap)
+# import_session (branch inferx-session-state of RohanOnKeys/llama.cpp);
+# session_ranges needs export_range and the import calls (branch
+# inferx-session-ranges). Build by target.
+foreach(program session_reference session_handover session_cluster logit_gap
+        session_ranges)
   add_executable(${program} ${program}.cpp)
   target_link_libraries(${program} PRIVATE llama-hpx-engine)
   target_compile_features(${program} PRIVATE cxx_std_20)
