@@ -8,8 +8,11 @@
 //                  turn it exports the part that turn added, [end of the last
 //                  part, tokens now), and writes it to the directory. It also
 //                  exports the whole range and the full snapshot, to compare
-//                  sizes and to check that the parts so far merge into the
-//                  whole range byte for byte. Its own tokens are the reference.
+//                  sizes and the engine's time, and checks two things byte for
+//                  byte: the part equals one cut out of the full snapshot, and
+//                  the parts so far merge into the whole range. Its own tokens
+//                  are the reference. With --write 0 no part is written, for
+//                  runs without a spare.
 //   --role spare   for every turn but the last (the cut), starts a fresh
 //                  engine, imports each session's parts up to the cut and
 //                  continues the session; compares the rest with the
@@ -37,6 +40,7 @@ struct options
     int run = 0;
     int threads = 8;
     int max_new = 64;
+    bool write = true;
 };
 
 options parse(int argc, char** argv)
@@ -62,6 +66,8 @@ options parse(int argc, char** argv)
             o.threads = std::atoi(v.c_str());
         else if (a == "--max-new")
             o.max_new = std::atoi(v.c_str());
+        else if (a == "--write")
+            o.write = v != "0";
         else
             fail("unknown option " + a);
     }
@@ -69,7 +75,8 @@ options parse(int argc, char** argv)
         o.model.empty() || o.sessions.empty() || o.threads < 1 || o.max_new < 1)
     {
         fail("usage: --role donor|spare --dir <dir> --model <gguf> "
-             "--sessions <file> [--run N] [--threads N] [--max-new N]");
+             "--sessions <file> [--run N] [--threads N] [--max-new N] "
+             "[--write 0|1]");
     }
     return o;
 }
@@ -273,8 +280,17 @@ int run_donor(lab const& l, options const& o)
                 whole = eng.export_range(se.name, 0, n).get();
                 parts.push_back(part);
                 bool const merged = same_part(session_parts_merge(parts), whole);
-                ok = ok && merged;
-                write_part(part_path(o, se, t), part);
+                // The full snapshot does not go through the range calls.
+                session_seq_state const full = session_seq_state_parse(
+                    snap.kv.data(), snap.kv.size(),
+                    static_cast<uint32_t>(llama_model_n_head_kv(l.model)));
+                bool const cut = same_part(
+                    session_part_from_state(full, snap.tokens, se.name,
+                        part.header.model_id, end, n),
+                    part);
+                ok = ok && merged && cut;
+                if (o.write)
+                    write_part(part_path(o, se, t), part);
                 if (s == 0 && t == 0)
                 {
                     session_kv_layout const& L = part.header.layout;
@@ -287,14 +303,19 @@ int run_donor(lab const& l, options const& o)
                 }
                 std::printf("RANGE run=%d session=%s turn=%zu from=%u to=%u "
                             "part_bytes=%zu whole_bytes=%zu snapshot_bytes=%zu "
-                            "part_ms=%.2f snapshot_ms=%.2f merged_equal=%d\n",
+                            "part_ms=%.2f snapshot_ms=%.2f "
+                            "part_engine_ms=%.3f snapshot_engine_ms=%.3f "
+                            "merged_equal=%d snapshot_equal=%d\n",
                     o.run, se.name.c_str(), t, end, n, wire_bytes(part),
                     wire_bytes(whole), snap.kv.size(), part_ms, snapshot_ms,
-                    merged ? 1 : 0);
+                    static_cast<double>(part.engine_us) / 1000.0,
+                    static_cast<double>(snap.engine_us) / 1000.0,
+                    merged ? 1 : 0, cut ? 1 : 0);
                 std::fflush(stdout);
                 end = n;
             }
-            write_part(whole_path(o, se), whole);
+            if (o.write)
+                write_part(whole_path(o, se), whole);
             final_tokens[s] = end;
         }
 

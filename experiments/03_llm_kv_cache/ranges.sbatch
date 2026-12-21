@@ -22,7 +22,7 @@ set -uo pipefail
 
 E=experiments/03_llm_kv_cache
 ENGINE_SRC=${ENGINE_SRC:-/work/$USER/src/llama-hpx-ranges}
-ENGINE_COMMIT=${ENGINE_COMMIT:-0d4578c13cf69f3435d0ad0a8c8e4b29b27cc5c7}
+ENGINE_COMMIT=${ENGINE_COMMIT:-cf40f8f4ea801acbe8354a57f58b55db18d682b2}
 MODEL=${MODEL:-/work/$USER/models/smollm2-360m-instruct-q8_0.gguf}
 N=${RUNS:-2}
 

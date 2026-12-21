@@ -521,7 +521,7 @@ what a turn added: a part with the session's tokens and KV state for the token p
 `[from, to)`, every layer, K and V. A fresh engine rebuilds the session from its parts, in order.
 
 The engine calls, on branch `inferx-session-ranges` of
-[RohanOnKeys/llama.cpp](https://github.com/RohanOnKeys/llama.cpp), commit `0d4578c1`, two commits
+[RohanOnKeys/llama.cpp](https://github.com/RohanOnKeys/llama.cpp), commit `cf40f8f4`, three commits
 on top of `inferx-session-state`:
 
 | Call | What |
@@ -532,6 +532,10 @@ on top of `inferx-session-state`:
 | `import_parts(session, parts)` | `begin_import` and every part in one call; all parts are checked before any is loaded |
 
 `export_session` and `import_session` stay as they were.
+
+`export_range` reads only the cells of `[from, to)` from the KV cache, through two calls added to
+llama.cpp on that branch (`llama_state_seq_get_size_range`, `llama_state_seq_get_data_range`). The
+engine task does that copy and nothing else; the part is built and checksummed on another HPX task.
 
 A part is a header and a payload. The header holds the format version, the session id, `from` and
 `to`, a model id (a hash of the GGUF metadata), the KV layout (`n_layer`, `n_head_kv`, head
@@ -550,8 +554,9 @@ Supported: models with one plain KV cache. Gemma 3 is refused for now: its slidi
 keep a second cache.
 
 `session_ranges.cpp` runs as two processes, like step 3. The donor plays every session and after
-every turn exports the part that turn added; it also checks that the parts so far merge into the
-whole range byte for byte, and records the size of the full snapshot for comparison. The spare,
+every turn exports the part that turn added; it also checks that the part equals one cut out of the
+full snapshot and that the parts so far merge into the whole range, byte for byte, and records the
+size and time of the full snapshot for comparison. The spare,
 for every turn but the last, rebuilds every session from its parts up to that turn in a fresh engine
 (part by part, and in one call) and continues it; every continued session must equal the reference
 and must find its KV cache resident. It then rebuilds every session from all its parts and compares
@@ -565,7 +570,7 @@ Once, on the login node:
 ```bash
 cd /work/rohan/src/llama-hpx
 git fetch rohan inferx-session-ranges
-git worktree add --detach /work/rohan/src/llama-hpx-ranges 0d4578c13cf69f3435d0ad0a8c8e4b29b27cc5c7
+git worktree add --detach /work/rohan/src/llama-hpx-ranges cf40f8f4ea801acbe8354a57f58b55db18d682b2
 ```
 
 Then, from the repository root:
@@ -576,7 +581,24 @@ sbatch experiments/03_llm_kv_cache/ranges.sbatch            # smoke run, 2 runs
 RUNS=30 sbatch experiments/03_llm_kv_cache/ranges.sbatch    # full run
 ```
 
-Not run yet.
+`ranges_cost.sbatch` measures the cost of a turn's part against session length: the time the engine
+task is busy with the export and the size of the part, next to the full snapshot. As in step 6,
+every session starts with the first 0, 128, 256, 512 or 1024 tokens of a note. It runs SmolLM2-360M
+and Llama 3.2 3B; the first run of each length also rebuilds the sessions from their parts, with all
+the checks above. It shares the build folder with `ranges.sbatch`, so the two never run at once.
+
+```bash
+curl -L -o /work/rohan/models/Llama-3.2-3B-Instruct-Q8_0.gguf https://huggingface.co/bartowski/Llama-3.2-3B-Instruct-GGUF/resolve/main/Llama-3.2-3B-Instruct-Q8_0.gguf   # once, login node
+sbatch experiments/03_llm_kv_cache/ranges_cost.sbatch            # smoke run, 2 runs per length
+RUNS=10 sbatch experiments/03_llm_kv_cache/ranges_cost.sbatch    # full run
+```
+
+| Job | Engine | What | Result |
+| --- | --- | --- | --- |
+| 244975 | `8b628da9` | smoke run, SmolLM2-360M, 2 runs | 32 of 32 continued sessions equal the reference; 8 of 8 rebuilt states equal the donor's; 30 of 30 refusals; the job reports FAIL because one unit test expected a refusal that belongs to the engine (fixed since) |
+
+That job used the first version of `export_range`, which copied the whole session state. The current
+version has not run yet.
 
 ## Question
 
