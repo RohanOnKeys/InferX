@@ -584,11 +584,11 @@ RUNS=30 sbatch experiments/03_llm_kv_cache/ranges.sbatch    # full run
 `ranges_cost.sbatch` measures the cost of a turn's part against session length: the time the engine
 task is busy with the export and the size of the part, next to the full snapshot. As in step 6,
 every session starts with the first 0, 128, 256, 512 or 1024 tokens of a note. It runs SmolLM2-360M
-and Llama 3.2 3B; the first run of each length also rebuilds the sessions from their parts, with all
+and Qwen3-4B; the first run of each length also rebuilds the sessions from their parts, with all
 the checks above. It shares the build folder with `ranges.sbatch`, so the two never run at once.
 
 ```bash
-curl -L -o /work/rohan/models/Llama-3.2-3B-Instruct-Q8_0.gguf https://huggingface.co/bartowski/Llama-3.2-3B-Instruct-GGUF/resolve/main/Llama-3.2-3B-Instruct-Q8_0.gguf   # once, login node
+curl -L -o /work/rohan/models/Qwen3-4B-Q8_0.gguf https://huggingface.co/Qwen/Qwen3-4B-GGUF/resolve/main/Qwen3-4B-Q8_0.gguf   # once, login node
 sbatch experiments/03_llm_kv_cache/ranges_cost.sbatch            # smoke run, 2 runs per length
 RUNS=10 sbatch experiments/03_llm_kv_cache/ranges_cost.sbatch    # full run
 ```

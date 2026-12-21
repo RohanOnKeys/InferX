@@ -16,7 +16,7 @@
 # bench/setup/rostam_env.sh:
 #   sbatch experiments/03_llm_kv_cache/ranges_cost.sbatch
 # Optional: RUNS (default 2, the smoke run; full run 10), LENGTHS (default
-# "0 128 256 512 1024"), MODELS (default SmolLM2-360M and Llama 3.2 3B),
+# "0 128 256 512 1024"), MODELS (default SmolLM2-360M and Qwen3-4B),
 # THREADS (default 8), ENGINE_SRC, ENGINE_COMMIT, PROC_TIMEOUT_S (default 1800).
 
 cd "${SLURM_SUBMIT_DIR:-$PWD}"
@@ -27,7 +27,7 @@ set -uo pipefail
 E=experiments/03_llm_kv_cache
 ENGINE_SRC=${ENGINE_SRC:-/work/$USER/src/llama-hpx-ranges}
 ENGINE_COMMIT=${ENGINE_COMMIT:-cf40f8f4ea801acbe8354a57f58b55db18d682b2}
-MODELS=${MODELS:-/work/$USER/models/smollm2-360m-instruct-q8_0.gguf /work/$USER/models/Llama-3.2-3B-Instruct-Q8_0.gguf}
+MODELS=${MODELS:-/work/$USER/models/smollm2-360m-instruct-q8_0.gguf /work/$USER/models/Qwen3-4B-Q8_0.gguf}
 LENGTHS=${LENGTHS:-0 128 256 512 1024}
 N=${RUNS:-2}
 
