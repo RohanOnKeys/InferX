@@ -117,3 +117,11 @@ checks shell and Python syntax and markdown links only.
 * [langX](https://github.com/RohanOnKeys/langX): durable LangGraph execution on HPX supervision
   dispatch (stateless steps).
 * [HPX](https://github.com/TheHPXProject/hpx): the runtime this work builds on.
+
+## License
+
+Copyright (c) 2026 Rohan Pattanayak. Distributed under the Boost Software License, Version 1.0, the
+same license as HPX. See [`LICENSE_1_0.txt`](LICENSE_1_0.txt).
+
+llama.cpp and the engine stage 3 builds on are separate projects with their own licenses; no copy is
+kept here.
