@@ -158,7 +158,8 @@ first new token.
 
 The engine needs `export_session` and `import_session`: branch `inferx-session-state` of
 [RohanOnKeys/llama.cpp](https://github.com/RohanOnKeys/llama.cpp), commit `d8593207`, one commit on
-top of the pinned one. It has its own checkout, so steps 1 and 2 keep theirs. Once, on the login
+top of the pinned one. It has its own checkout, so steps 1 and 2 keep theirs. Exporting and importing a
+session in parts, one per turn, is in [Session ranges](#session-ranges). Once, on the login
 node:
 
 ```bash
@@ -525,6 +526,97 @@ length, 2 h 26 min). Tables: [write-up](../../docs/results/stage3.md#across-thre
   5.4 s with R1 (medians).
 - **Snapshots cost no more across nodes:** at most 0.7 percent of tokens per second, and 160 MB takes
   200 ms to reach a spare on another node, against 212 ms within one node.
+
+## Session ranges
+
+A snapshot holds the whole session, so its size grows with every turn. Range export sends only
+what a turn added: a part with the session's tokens and KV state for the token positions
+`[from, to)`, every layer, K and V. A fresh engine rebuilds the session from its parts, in order.
+
+The engine calls, on branch `inferx-session-ranges` of
+[RohanOnKeys/llama.cpp](https://github.com/RohanOnKeys/llama.cpp), commit `cf40f8f4`, three commits
+on top of `inferx-session-state`:
+
+| Call | What |
+| --- | --- |
+| `export_range(session, from, to)` | one part for positions `[from, to)`; the session stays resident. `export_range(session, 0, n)` is the whole session. Refused: an empty range, `to` past the session's tokens, a session not resident |
+| `begin_import(session, header)` | start rebuilding a session from parts; `header` is that of one of its parts. Refused: a session already here, another model or KV layout |
+| `import_part(session, part)` | add the next part. After each accepted part the session is resident with all tokens so far |
+| `import_parts(session, parts)` | `begin_import` and every part in one call; all parts are checked before any is loaded |
+
+`export_session` and `import_session` stay as they were.
+
+`export_range` reads only the cells of `[from, to)` from the KV cache, through two calls added to
+llama.cpp on that branch (`llama_state_seq_get_size_range`, `llama_state_seq_get_data_range`). The
+engine task does that copy and nothing else; the part is built and checksummed on another HPX task.
+
+A part is a header and a payload. The header holds the format version, the session id, `from` and
+`to`, a model id (a hash of the GGUF metadata), the KV layout (`n_layer`, `n_head_kv`, head
+dimensions of K and V, K and V types, whether V is stored transposed), a hash of the session's
+tokens before `from`, the payload size, and checksums of the payload and of the header. The payload
+holds the tokens of the range, then for each layer the K rows and the V values of those positions,
+copied unchanged from llama.cpp's KV cache. The byte layout is at the top of
+`tools/hpx-continuous-batch-gate/session_parts.h` on that branch.
+
+A part is refused, and the session in the importing engine stays exactly as it was, when it is for
+another session, model or KV layout; when it does not start where the session ends (a gap or an
+overlap) or does not continue the session's tokens; when its size or a checksum is wrong; when its
+format version is unknown; or when the session changed in the importing engine since the last part.
+
+Supported: models with one plain KV cache. Gemma 3 is refused for now: its sliding-window layers
+keep a second cache.
+
+`session_ranges.cpp` runs as two processes, like step 3. The donor plays every session and after
+every turn exports the part that turn added; it also checks that the part equals one cut out of the
+full snapshot and that the parts so far merge into the whole range, byte for byte, and records the
+size and time of the full snapshot for comparison. The spare,
+for every turn but the last, rebuilds every session from its parts up to that turn in a fresh engine
+(part by part, and in one call) and continues it; every continued session must equal the reference
+and must find its KV cache resident. It then rebuilds every session from all its parts and compares
+the state with the donor's, byte for byte, and checks the refusals: a missing part, parts out of
+order, a part of another session, a damaged, short or truncated part, an unknown version, the same
+part twice, another model, one call with a missing part, and `begin_import` for a session already
+there. The job first runs `llama-hpx-session-parts-test`, which checks the format without a model.
+
+Once, on the login node:
+
+```bash
+cd /work/rohan/src/llama-hpx
+git fetch rohan inferx-session-ranges
+git worktree add --detach /work/rohan/src/llama-hpx-ranges cf40f8f4ea801acbe8354a57f58b55db18d682b2
+```
+
+Then, from the repository root:
+
+```bash
+. bench/setup/rostam_env.sh
+sbatch experiments/03_llm_kv_cache/ranges.sbatch            # smoke run, 2 runs
+RUNS=30 sbatch experiments/03_llm_kv_cache/ranges.sbatch    # full run
+```
+
+`ranges_cost.sbatch` measures the cost of a turn's part against session length: the time the engine
+task is busy with the export and the size of the part, next to the full snapshot. As in step 6,
+every session starts with the first 0, 128, 256, 512 or 1024 tokens of a note. It runs SmolLM2-360M
+and Qwen3-4B; the first run of each length also rebuilds the sessions from their parts, with all
+the checks above. It shares the build folder with `ranges.sbatch`, so the two never run at once.
+
+```bash
+curl -L -o /work/rohan/models/Qwen3-4B-Q8_0.gguf https://huggingface.co/Qwen/Qwen3-4B-GGUF/resolve/main/Qwen3-4B-Q8_0.gguf   # once, login node
+sbatch experiments/03_llm_kv_cache/ranges_cost.sbatch            # smoke run, 2 runs per length
+RUNS=10 sbatch experiments/03_llm_kv_cache/ranges_cost.sbatch    # full run
+```
+
+| Job | Engine | What | Result |
+| --- | --- | --- | --- |
+| 244975 | `8b628da9` | smoke run, SmolLM2-360M, 2 runs | 32 of 32 continued sessions equal the reference; 8 of 8 rebuilt states equal the donor's; 30 of 30 refusals; the job reports FAIL because one unit test expected a refusal that belongs to the engine (fixed since) |
+| 245549 | `cf40f8f4` | smoke run, SmolLM2-360M, 2 runs | pass |
+| 245551 | `cf40f8f4` | cost, smoke run, both models | pass |
+| 245552 | `cf40f8f4` | full run, SmolLM2-360M, 30 runs | pass: 480 of 480 continued sessions equal the reference, 120 of 120 rebuilt states equal the donor's, 450 of 450 refusals |
+| 245553 | `cf40f8f4` | cost, SmolLM2-360M, 10 runs per length | pass |
+| 245554 | `cf40f8f4` | cost, Qwen3-4B, 10 runs per length | pass: a turn's part keeps the engine busy for 3.0 to 4.6 ms at 160 to 1266 session tokens, a full snapshot for 7.3 to 77.9 ms |
+
+Job 244975 used the first version of `export_range`, which copied the whole session state. All
+tables: [write-up](../../docs/results/session-ranges.md).
 
 ## Question
 

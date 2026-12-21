@@ -85,7 +85,9 @@ stencil, is done on one node and across three nodes, with its cost measured:
 Stage 3, the LLM runtime with a resident KV
 cache, is done on one node with SmolLM2-360M and Gemma 3 4B, and across three nodes with Gemma 3 4B:
 [`docs/results/stage3.md`](docs/results/stage3.md). Every session survived the loss of its engine,
-and a session restored from its latest snapshot continued with exactly the same tokens. Octo-Tiger
+and a session restored from its latest snapshot continued with exactly the same tokens. A session can also be exported
+one turn at a time and rebuilt from those parts:
+[`docs/results/session-ranges.md`](docs/results/session-ranges.md). Octo-Tiger
 (stage 4) is future work. The experiment plan, with the failure
 scenarios, probes, gates and exit criteria of each stage, is in [`docs/plan.md`](docs/plan.md).
 
