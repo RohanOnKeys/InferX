@@ -609,9 +609,14 @@ RUNS=10 sbatch experiments/03_llm_kv_cache/ranges_cost.sbatch    # full run
 | Job | Engine | What | Result |
 | --- | --- | --- | --- |
 | 244975 | `8b628da9` | smoke run, SmolLM2-360M, 2 runs | 32 of 32 continued sessions equal the reference; 8 of 8 rebuilt states equal the donor's; 30 of 30 refusals; the job reports FAIL because one unit test expected a refusal that belongs to the engine (fixed since) |
+| 245549 | `cf40f8f4` | smoke run, SmolLM2-360M, 2 runs | pass |
+| 245551 | `cf40f8f4` | cost, smoke run, both models | pass |
+| 245552 | `cf40f8f4` | full run, SmolLM2-360M, 30 runs | pass: 480 of 480 continued sessions equal the reference, 120 of 120 rebuilt states equal the donor's, 450 of 450 refusals |
+| 245553 | `cf40f8f4` | cost, SmolLM2-360M, 10 runs per length | pass |
+| 245554 | `cf40f8f4` | cost, Qwen3-4B, 10 runs per length | pass: a turn's part keeps the engine busy for 3.0 to 4.6 ms at 160 to 1266 session tokens, a full snapshot for 7.3 to 77.9 ms |
 
-That job used the first version of `export_range`, which copied the whole session state. The current
-version has not run yet.
+Job 244975 used the first version of `export_range`, which copied the whole session state. All
+tables: [write-up](../../docs/results/session-ranges.md).
 
 ## Question
 
