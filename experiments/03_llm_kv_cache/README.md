@@ -34,7 +34,8 @@ case, and G1 fails only in F6, where the latest snapshot is lost ([step 5 result
 Step 6 ran on SmolLM2: snapshot recovery is faster at every length tested, and snapshots cost at
 most 2.4 percent; on Gemma 3 4B too, with R2 up to 28 times faster to resume
 ([step 6 results](#step-6-results)). Step 7, the failure matrix on Gemma 3 4B, has the same outcome
-as step 5 ([step 7 results](#step-7-results)). Stage 3 is done on one node; step 8 is future work.
+as step 5 ([step 7 results](#step-7-results)). Step 8, across three nodes, gives the same results
+([across three nodes](#across-three-nodes)). Stage 3 is done.
 Write-up: [`docs/results/stage3.md`](../../docs/results/stage3.md). Design:
 [plan section 9](../../docs/plan.md#9-stage-3-llm-runtime-with-a-resident-kv-cache).
 HPX: master `161df7fc6`. Engine: `llama-hpx-engine` from
@@ -512,7 +513,19 @@ RUNNER=run_cluster_nodes.sh MODEL=/work/rohan/models/gemma-3-4b-it-Q8_0.gguf \
   sbatch --nodes=3 experiments/03_llm_kv_cache/step5.sbatch
 ```
 
-Not run yet.
+### Results across three nodes
+
+Gemma 3 4B on medusa03 to medusa05: smoke 244956 (2 runs per case, 20 min), failure matrix 244976 (30
+runs per case, 4 h 08 min), session length sweep 244977 (`LENGTHS="0 512 1024"`, 10 runs per case and
+length, 2 h 26 min). Tables: [write-up](../../docs/results/stage3.md#across-three-nodes-jobs-244976-and-244977).
+
+- **The failure matrix gives the same outcome as on one node:** all 390 runs ended, G2 to G5 pass in
+  every run, R2 gives the reference tokens in 300 of 300 recovered sessions (R1 in 11 of 300), zombie
+  tokens were refused in 120 of 120 sessions, and G1 fails only in F6.
+- **Recovery takes as long as on one node:** in F2, 2.5 s from the kill to the next token with R2 and
+  5.4 s with R1 (medians).
+- **Snapshots cost no more across nodes:** at most 0.7 percent of tokens per second, and 160 MB takes
+  200 ms to reach a spare on another node, against 212 ms within one node.
 
 ## Session ranges
 
@@ -620,7 +633,7 @@ Each step starts only when the one before it passes; every full run follows a 2-
 | 5 | Failure matrix: F0 to F4 and F7 with R1 and R2, F6 with R2 | SmolLM2 | one node | G1 to G5, 30 trials each |
 | 6 | Crossover and cost: session length swept; tokens per second with and without snapshots | SmolLM2, then Gemma at two sizes | one node | H10, H11 measured |
 | 7 | Failure matrix on Gemma | Gemma 3 4B | one node | G1 to G5, 30 trials each |
-| 8 | Failure matrix across three nodes (future work) | Gemma | three nodes | G1 to G5, 30 trials each |
+| 8 | Failure matrix across three nodes, and part of the session length sweep | Gemma 3 4B | three nodes | G1 to G5, 30 trials each |
 
 C3 checks the premise of R2 and C4 the premise of the near-tie rule for R1, before any failure
 depends on them. A C3 failure stops the stage until it is understood.

@@ -90,8 +90,8 @@ in that InferX stage.
 
 Status: stage 1 done ([`results/stage1.md`](results/stage1.md)); stage 2 done on one node and
 across three nodes ([`results/stage2.md`](results/stage2.md)), including its cost runs (H6, H7);
-stage 3, the LLM runtime with a resident KV cache, done on one node with SmolLM2 and Gemma 3 4B
-([`results/stage3.md`](results/stage3.md)); three nodes are future work. This plan is the single source of truth for scope; findings from each stage are folded
+stage 3, the LLM runtime with a resident KV cache, done on one node with SmolLM2 and Gemma 3 4B and
+across three nodes with Gemma 3 4B ([`results/stage3.md`](results/stage3.md)). This plan is the single source of truth for scope; findings from each stage are folded
 back into it.
 
 ---
@@ -283,14 +283,15 @@ timeout 500 ms. Full tables in
 | H6 | Recovery time follows the number of recomputed steps | 2 | Recovery time does not grow with recomputed steps | Holds for the part after detection: 18 ms plus 5.2 ms per re-run step; detection (0.9 to 1.5 s) dominates [s2] |
 | H7 | Failure-free cost of owner epochs and snapshots is small relative to a stencil step | 2 | Cost above 10 percent of step time at the chosen grain size | Holds for k of at least 200 (5.5 %); fails at k = 100 (13.7 %) and at the matrix's k = 40 (37.9 %), with 1.52 ms per step and 8 MB per slot [s2] |
 
-| H8 | Recovering a session onto a spare engine gives the reference tokens, with R1 and with R2 | 3 | A G1 divergence that is not at a near-tie (9.5) | Not falsified on one node: every divergence is at a near-tie (largest gap 0.264 on SmolLM2, 0.399 on Gemma 3 4B). R2 gives the reference tokens in 300 of 300 recovered sessions on each model, and in 40 and 5 of 60 when the latest snapshot is lost (F6); R1 in 95 and 16 of 300 [s3] |
-| H9 | No token from a zombie engine reaches the client once its owner epoch is fenced | 3 | G3 fails in F3 | Holds on one node: in 60 F3 runs on each model the resumed engine sent tokens for 120 of 120 sessions, all refused [s3] |
-| H10 | R2 recovers a session faster than R1 beyond some session length | 3 | R1 is faster at every tested length | Holds for SmolLM2: R2 resumes faster at every length from 113 to 1138 tokens, at 0.35 to 0.07 of R1's time; the crossover lies below 113 tokens. Holds for Gemma 3 4B: 0.31 to 0.04 of R1's time from 112 to 1136 tokens [s3] |
-| H11 | One snapshot per turn costs little next to decoding | 3 | Failure-free tokens per second drop by more than 10 percent with R2 snapshots | Holds for SmolLM2: -2.3 to 2.4 percent at every length, with snapshots of up to 47 MB. Holds for Gemma 3 4B: -1.0 to 1.1 percent, with snapshots of up to 160 MB [s3] |
+| H8 | Recovering a session onto a spare engine gives the reference tokens, with R1 and with R2 | 3 | A G1 divergence that is not at a near-tie (9.5) | Not falsified on one node: every divergence is at a near-tie (largest gap 0.264 on SmolLM2, 0.399 on Gemma 3 4B). R2 gives the reference tokens in 300 of 300 recovered sessions on each model, and in 40 and 5 of 60 when the latest snapshot is lost (F6); R1 in 95 and 16 of 300. Across three nodes (Gemma 3 4B) the same: R2 300 of 300, R1 11 of 300, 30 of 60 in F6 [s3] |
+| H9 | No token from a zombie engine reaches the client once its owner epoch is fenced | 3 | G3 fails in F3 | Holds on one node: in 60 F3 runs on each model the resumed engine sent tokens for 120 of 120 sessions, all refused; the same across three nodes [s3] |
+| H10 | R2 recovers a session faster than R1 beyond some session length | 3 | R1 is faster at every tested length | Holds for SmolLM2: R2 resumes faster at every length from 113 to 1138 tokens, at 0.35 to 0.07 of R1's time; the crossover lies below 113 tokens. Holds for Gemma 3 4B: 0.31 to 0.04 of R1's time from 112 to 1136 tokens, and 0.23 to 0.03 across three nodes [s3] |
+| H11 | One snapshot per turn costs little next to decoding | 3 | Failure-free tokens per second drop by more than 10 percent with R2 snapshots | Holds for SmolLM2: -2.3 to 2.4 percent at every length, with snapshots of up to 47 MB. Holds for Gemma 3 4B: -1.0 to 1.1 percent, with snapshots of up to 160 MB; at most 0.7 percent across three nodes [s3] |
 
 H1 to H4 were expectations from langX and the source; their outcomes come from stage 1, job
 225624. H5 comes from stage 2, jobs 227426 and 227702; H6 and H7 from job 228217. H8 and H9 come
-from stage 3, jobs 231309 and 239637; H10 and H11 from job 236967, and on Gemma 3 4B from jobs 238937 and 238938.
+from stage 3, jobs 231309 and 239637; H10 and H11 from job 236967, and on Gemma 3 4B from jobs
+238937 and 238938. Across three nodes: jobs 244976 (H8, H9) and 244977 (H10, H11).
 
 ---
 
@@ -570,7 +571,7 @@ One engine per locality, so losing a locality loses exactly that engine's sessio
 ### 9.7 Matrix
 
 F0 to F4 and F7, each with R1 and with R2, and F6 with R2 only, because R1 takes no snapshots: 30
-trials after a 2-trial smoke run, on one node; three nodes are future work. "Host" is an engine locality: F1
+trials after a 2-trial smoke run, on one node, then on three nodes. "Host" is an engine locality: F1
 kills an engine between turns with sessions resident, F2 during generation, F3 freezes it until fenced, F6 kills it while it exports a snapshot,
 F7 kills two engines at once.
 
@@ -596,10 +597,9 @@ G1 to G5 pass across the matrix for R1 and R2, on one node and on three nodes, o
 explained; the R1 and R2 crossover reported for SmolLM2 and both Gemma sizes. Write-up in
 `docs/results/stage3.md`.
 
-Met for a smaller scope, set on 2026-12-15: one node, SmolLM2 and Gemma 3 4B. G1 to G5 pass in both
-matrices except G1 in F6, which is explained, and R2 resumes faster at every length tested. Three
-nodes (step 8) and a second Gemma size are future work; stage 2 covers recovery across three nodes
-with the stencil.
+Met on one node with SmolLM2 and Gemma 3 4B, and across three nodes with Gemma 3 4B (jobs 244976
+and 244977). G1 to G5 pass in every matrix except G1 in F6, which is explained, and R2 resumes
+faster at every length tested. A second Gemma size is future work.
 
 ### 9.11 Test sequence
 
@@ -615,7 +615,7 @@ run, as in stages 1 and 2.
 | 5 | Failure matrix (9.7): F0 to F4 and F7 with R1 and R2, F6 with R2 | SmolLM2 | one node | G1 to G5, 30 trials each (H8, H9) |
 | 6 | Crossover and cost: session length swept, R1 against R2; tokens per second with and without snapshots | SmolLM2, then Gemma at two sizes | one node | H10, H11 measured |
 | 7 | Failure matrix on Gemma | Gemma 3 4B | one node | G1 to G5, 30 trials each |
-| 8 | Failure matrix across three nodes (future work) | Gemma | three nodes | G1 to G5, 30 trials each |
+| 8 | Failure matrix across three nodes, and part of the session length sweep | Gemma 3 4B | three nodes | G1 to G5, 30 trials each |
 
 Step 1 is accepted with two of the fork's tests open, neither on the greedy path InferX uses
 ([C1 results](../experiments/03_llm_kv_cache/README.md#c1-results)). Step 2 also runs the sessions
@@ -718,7 +718,7 @@ Stages run in order; each ends with a write-up in `docs/results/`.
 | --- | --- |
 | 1: stateful component | Section 7.4; met. Follow-up 7.5: trigger isolated, removal order and reproducer open |
 | 2: stateful 1D stencil | Section 8.6; met on one node and across three nodes; H6 holds, H7 holds for k of at least 200 |
-| 3: LLM runtime with resident KV cache | Section 9.10; met on one node with SmolLM2 and Gemma 3 4B; three nodes are future work |
+| 3: LLM runtime with resident KV cache | Section 9.10; met on one node with SmolLM2 and Gemma 3 4B, and across three nodes with Gemma 3 4B |
 | 4: Octo-Tiger | The stage 2 recovery on a real application; criterion set before the stage starts; needs an Octo-Tiger build |
 
 Stages 3 and 4 each depend only on stage 2. The LLM runtime comes first; Octo-Tiger follows when a

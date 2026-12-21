@@ -83,10 +83,10 @@ Stage 2, the stateful
 stencil, is done on one node and across three nodes, with its cost measured:
 [`docs/results/stage2.md`](docs/results/stage2.md). 
 Stage 3, the LLM runtime with a resident KV
-cache, is done on one node with SmolLM2-360M and Gemma 3 4B:
+cache, is done on one node with SmolLM2-360M and Gemma 3 4B, and across three nodes with Gemma 3 4B:
 [`docs/results/stage3.md`](docs/results/stage3.md). Every session survived the loss of its engine,
-and a session restored from its latest snapshot continued with exactly the same tokens. Three nodes
-for stage 3 and Octo-Tiger (stage 4) are future work. The experiment plan, with the failure
+and a session restored from its latest snapshot continued with exactly the same tokens. Octo-Tiger
+(stage 4) is future work. The experiment plan, with the failure
 scenarios, probes, gates and exit criteria of each stage, is in [`docs/plan.md`](docs/plan.md).
 
 | Item | Value |
@@ -117,3 +117,11 @@ checks shell and Python syntax and markdown links only.
 * [langX](https://github.com/RohanOnKeys/langX): durable LangGraph execution on HPX supervision
   dispatch (stateless steps).
 * [HPX](https://github.com/TheHPXProject/hpx): the runtime this work builds on.
+
+## License
+
+Copyright (c) 2026 Rohan Pattanayak. Distributed under the Boost Software License, Version 1.0, the
+same license as HPX. See [`LICENSE_1_0.txt`](LICENSE_1_0.txt).
+
+llama.cpp and the engine stage 3 builds on are separate projects with their own licenses; no copy is
+kept here.
