@@ -91,7 +91,7 @@ size is future work.
 
 | Item | Value |
 | --- | --- |
-| Nodes | Rostam `medusa`: 2 x Intel Xeon Gold 6148 (2.40 GHz, 20 cores each, 1 thread per core), 2 NUMA nodes, 92697 MB of memory, Enterprise Linux 9.6 (kernel 5.14.0-570.37.1); no accelerator |
+| Nodes | Rostam `medusa`: 2 x Intel Xeon Gold 6148 (2.40 GHz, 20 cores each, 1 thread per core), 2 NUMA nodes, 92697 MB of memory, no accelerator; AlmaLinux 9.6, kernel 5.14.0-570.37.1, when checked on 2026-12-22; the kernel during the runs was not recorded |
 | Network | InfiniBand, 56 Gb/s link (`mlx4_0`), carrying IP; node names resolve to the InfiniBand addresses, so across nodes HPX's TCP parcelport runs over IP over InfiniBand |
 | Topology | root (locality 0), 2 engines, 2 spares, coordinator; one process each, one node |
 | Cores | `place_cores.py` gives each process its own cores on one NUMA node: 8 per engine and spare (3 HPX workers, 5 more for llama.cpp's thread pool, 6 compute threads), 3 each for root and coordinator |
