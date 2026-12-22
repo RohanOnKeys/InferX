@@ -50,7 +50,8 @@ size is future work.
   on separate nodes, so that every token and every snapshot crosses the network, all 390 runs of the
   failure matrix on Gemma 3 4B gave the same outcome as on one node: every session survived, R2 gave
   the reference tokens in 300 of 300 recovered sessions, zombie tokens were refused in 120 of 120,
-  and G1 fails only in F6. A 160 MB snapshot took 200 ms to send to another node, against 212 ms
+  and G1 fails only in F6. At the longest length, the median snapshot (160 MB) took 200 ms to send
+  to another node, against 212 ms
   within one node (jobs 244976, 244977).
 * **Every session survived the loss of its engine, on both models.** In 389 runs of the failure
   matrix on SmolLM2 and 390 on Gemma 3 4B, sessions continued on a spare engine after their engine
@@ -75,8 +76,9 @@ size is future work.
   tokens took 39.2 s to resume by recompute and 1.4 s from its snapshot, 0.04 of R1's time. From the
   kill to the next token: 40.5 s against 2.8 s (jobs 238937, 238938).
 * **Snapshots after every turn cost almost nothing (H11):** -2.3 to 2.4 percent of tokens per
-  second at every length, with snapshots of 40.9 KB per token, up to 47 MB. On Gemma 3 4B: -1.0 to
-  1.1 percent, with 139 KB per token, up to 160 MB.
+  second at every length, with snapshots of 40.9 KB per token, 47 MB in the median at the longest
+  length. On Gemma 3 4B: -1.0 to 1.1 percent, with 139 KB per token, 160 MB in the median at the
+  longest length.
 * **Detection is most of the recovery time:** 0.9 to 2.2 s at a 500 ms poll timeout. From kill to
   the next token, a session of 1138 tokens was back after 1.8 s with R2 and 6.3 s with R1. On Gemma
   3 4B detection takes the same time, but recompute takes longer than detection.
@@ -224,6 +226,9 @@ sessions per method and length.
 
 Failure-free throughput, F0 without and with a snapshot after every turn:
 
+Snapshot size, export and send are medians over every snapshot of F0_R2 at that length (both
+saved turns, all sessions and runs).
+
 | Note (tokens) | Tokens/s, no snapshots | Tokens/s, snapshots | Cost | Snapshot | Export | Send |
 | --- | --- | --- | --- | --- | --- | --- |
 | 0 | 148.4 | 145.2 | 2.2 % | 5.04 MB | 7.4 ms | 4.4 ms |
@@ -267,7 +272,8 @@ passing.
   0.04 of R1's time. From the kill to the next token, a session of 1136 tokens was back after 2.8 s
   with R2 and 40.5 s with R1.
 * **H10 and H11 hold for Gemma 3 4B too:** R2 is faster at every length, and snapshots cost -1.0 to
-  1.1 percent of tokens per second, with 139 KB per token, 3.4 times SmolLM2's, up to 160 MB.
+  1.1 percent of tokens per second, with 139 KB per token, 3.4 times SmolLM2's; 160 MB in the median
+  at the longest length.
 * **The smoke run (job 238899, 2 runs, on medusa02) showed 11.2 percent at 128 tokens,** over the
   limit; the full run, with 10 runs, shows 1.1 percent there. Throughput on medusa02 was also higher
   than on medusa00 (19.4 against 14.9 tokens per second without the note), so runs on different
@@ -374,7 +380,8 @@ Gemma 3 4B (jobs 244976 and 244977):
 * For sessions of 113 to 1138 tokens, R2 resumed in 0.35 to 0.07 of R1's time, and snapshots after
   every turn cost at most 2.4 percent of tokens per second. On Gemma 3 4B, 0.31 to 0.04 of R1's time,
   at most 1.1 percent; across three nodes, 0.23 to 0.03 and at most 0.7 percent.
-* Sending a snapshot of up to 160 MB to a spare on another node took about as long as within one
+* Sending a snapshot (median 160 MB at the longest length) to a spare on another node took about as
+  long as within one
   node.
 
 Not claimed:
