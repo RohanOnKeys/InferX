@@ -426,7 +426,8 @@ seeing the loss to the next token, total from the kill to the next token.
 - **H11 holds for SmolLM2:** snapshots after every turn cost -2.3 to 2.4 percent of tokens per second,
   under the 10 percent limit. The spread between lengths, including the negative value, shows the
   noise of the measure.
-- **A snapshot takes 40.9 KB per token,** up to 47 MB at 1150 tokens.
+- **A snapshot takes 40.9 KB per token,** 47 MB in the median at the longest length. Snapshot
+  size, export and send are medians over every snapshot of F0_R2 at a length.
 - **With the note, sessions differ from the reference also without a failure:** 160 of 160 at 128 to
   512 tokens, 157 of 160 at 1024, and 10 of 160 without the note. In the smoke run the first
   differences were mostly in sessions never recovered, and the same session differed at other points
@@ -463,7 +464,8 @@ from [ggml-org/gemma-3-4b-it-GGUF](https://huggingface.co/ggml-org/gemma-3-4b-it
   0.04 of R1's time. From the kill to the next token, a session of 1136 tokens was back after 2.8 s
   with R2 and 40.5 s with R1.
 - **H10 and H11 hold for Gemma 3 4B too:** R2 is faster at every length, and snapshots cost -1.0 to
-  1.1 percent of tokens per second, with 139 KB per token, 3.4 times SmolLM2's, up to 160 MB.
+  1.1 percent of tokens per second, with 139 KB per token, 3.4 times SmolLM2's; 160 MB in the median
+  at the longest length.
 - **The smoke run (job 238899, 2 runs, on medusa02) showed 11.2 percent at 128 tokens,** over the
   limit; the full run, with 10 runs, shows 1.1 percent there. Throughput on medusa02 was also higher
   than on medusa00 (19.4 against 14.9 tokens per second without the note), so runs on different
@@ -524,7 +526,7 @@ length, 2 h 26 min). Tables: [write-up](../../docs/results/stage3.md#across-thre
   tokens were refused in 120 of 120 sessions, and G1 fails only in F6.
 - **Recovery takes as long as on one node:** in F2, 2.5 s from the kill to the next token with R2 and
   5.4 s with R1 (medians).
-- **Snapshots cost no more across nodes:** at most 0.7 percent of tokens per second, and 160 MB takes
+- **Snapshots cost no more across nodes:** at most 0.7 percent of tokens per second, and the median snapshot of 160 MB takes
   200 ms to reach a spare on another node, against 212 ms within one node.
 
 ## Session ranges
