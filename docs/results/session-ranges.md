@@ -10,7 +10,7 @@ Codes used in this document (full list: [plan, codes](../plan.md#codes)):
 jobs). **HPX:** master `161df7fc6a85baa20b915894d4d07c83186cccbc`. **Engine:** `llama-hpx-engine` on
 branch `inferx-session-ranges` of [RohanOnKeys/llama.cpp](https://github.com/RohanOnKeys/llama.cpp),
 commit `cf40f8f4`. **Models:** SmolLM2-360M-Instruct and Qwen3-4B, both q8_0, with the KV cache in
-f16 and flash attention on.
+f16 and flash attention on. **Nodes:** 2 x Intel Xeon Gold 6148 (40 cores), 92697 MB of memory, no accelerator.
 
 Code: [`experiments/03_llm_kv_cache/`](../../experiments/03_llm_kv_cache/) (`session_ranges.cpp`,
 `ranges.sbatch`, `ranges_cost.sbatch`). The calls, the part format and the commands are in the

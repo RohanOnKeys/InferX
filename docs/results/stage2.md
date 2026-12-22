@@ -66,6 +66,7 @@ Code: [`experiments/02_stateful_stencil/`](../../experiments/02_stateful_stencil
 | Item | Value |
 | --- | --- |
 | Topology | root (locality 0), 4 hosts (1 to 4), 2 spares (5, 6), coordinator (7); one process each, one node |
+| Nodes | Rostam `medusa`: 2 x Intel Xeon Gold 6148 (2.40 GHz, 20 cores each, 1 thread per core), 2 NUMA nodes, 92697 MB of memory, no accelerator; AlmaLinux 9.6, kernel 5.14.0-570.37.1, when checked on 2026-12-22; the kernel during the runs was not recorded |
 | Launch | HPX connect mode, TCP parcelport on `localhost`, `--hpx:threads=4 --hpx:bind=none --hpx:ignore-batch-env` |
 | Toolchain | gcc 15.1.0, cmake 3.29.2, boost 1.91.0, hwloc 2.12.0 (`bench/setup/rostam_env.sh`) |
 | Stencil | heat equation from `1d_stencil_8`; 4 slots of 100000 points in a ring (400000 points); 400 steps; a 5 ms pause per step so faults land inside a segment |
@@ -149,6 +150,7 @@ snapshot per run took 1.24 to 2.0 ms, with one run at 9.7 ms (F2).
 | Item | Value |
 | --- | --- |
 | Placement | root and coordinator on medusa02; hosts 0 and 2 and spare 1 on medusa03; hosts 1 and 3 and spare 0 on medusa04, so every boundary exchange crosses nodes |
+| Network | InfiniBand, 56 Gb/s link (`mlx4_0`), carrying IP; node names resolve to the InfiniBand addresses (checked on 2026-12-22) |
 | Launch | as on one node, over the cluster network; remote processes started with `srun --overlap`, each picking its port on its own node |
 | Discovery | the coordinator finds hosts and spares by name through AGAS (`/inferx/host/`, `/inferx/spare/`), not through files, which can appear late on another node |
 | Faults | one signal agent per target host, started before the run, signals as soon as a line arrives on its input; the runner writes the fault marker with the wall-clock time just before that line |

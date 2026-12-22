@@ -60,6 +60,7 @@ Code: [`experiments/01_stateful_component/`](../../experiments/01_stateful_compo
 | Item | Value |
 | --- | --- |
 | Topology | root (locality 0), host (1), client (2), client2 (3), replacement (4, F5 only); one process each, one node |
+| Node | Rostam `medusa`: 2 x Intel Xeon Gold 6148 (2.40 GHz, 20 cores each, 1 thread per core), 2 NUMA nodes, 92697 MB of memory, no accelerator; AlmaLinux 9.6, kernel 5.14.0-570.37.1, when checked on 2026-12-22; the kernel during the runs was not recorded |
 | Launch | HPX connect mode, TCP parcelport on `localhost`, `--hpx:threads=4 --hpx:bind=none --hpx:ignore-batch-env` |
 | Toolchain | gcc 15.1.0, cmake 3.29.2, boost 1.91.0, hwloc 2.12.0 (`bench/setup/rostam_env.sh`) |
 | Detection hook | poll timeout 500 ms on every locality |
